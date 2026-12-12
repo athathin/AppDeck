@@ -1,0 +1,4 @@
+﻿<Solution>
+  <Project Path="AppDeck/AppDeck.csproj" />
+  <Project Path="AppDeck.Tests/AppDeck.Tests.csproj" />
+</Solution>

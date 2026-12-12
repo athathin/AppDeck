@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<OutputType>WinExe</OutputType>
+		<TargetFramework>net10.0-windows</TargetFramework>
+		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
+		<SelfContained>false</SelfContained>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<UseWPF>true</UseWPF>
+		<ApplicationIcon>Assets\icon.ico</ApplicationIcon>
+		<StartupObject>AppDeck.Program</StartupObject>
+		<Version>0.1.0</Version>
+		<PublishSingleFile>true</PublishSingleFile>
+		<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+		<DebugType Condition="'$(Configuration)'=='Release'">none</DebugType>
+	</PropertyGroup>
+
+	<!-- AppDeck Beta (-p:AppDeckBeta=true, beta.ps1): the same program with its own name, icon, data folder and lock, so new
+	     features are tried next to the real AppDeck (Brand in App.cs). -->
+	<PropertyGroup Condition="'$(AppDeckBeta)' == 'true'">
+		<DefineConstants>$(DefineConstants);BETA</DefineConstants>
+		<AssemblyName>AppDeckBeta</AssemblyName>
+		<RootNamespace>AppDeck</RootNamespace>
+		<ApplicationIcon>Assets\beta-icon.ico</ApplicationIcon>
+		<IntermediateOutputPath>obj\beta\$(Configuration)\$(TargetFramework)\</IntermediateOutputPath>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Resource Include="Assets\beta-icon.ico" />
+		<Resource Include="Assets\beta-icon-256.png" />
+		<Resource Include="Assets\icon.ico" />
+		<Resource Include="Assets\icon-256.png" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="AppDeck.Tests" />
+	</ItemGroup>
+
+</Project>

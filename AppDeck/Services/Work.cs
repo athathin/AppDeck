@@ -1,0 +1,242 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+
+namespace AppDeck.Services;
+
+/// <summary>One thing AppDeck is doing for an app (building, installing, removing), with everything the tools printed.</summary>
+internal sealed class Job(AppInfo app, string what)
+{
+    private readonly StringBuilder _log = new();
+    private readonly object _gate = new();
+
+    public AppInfo App { get; } = app;
+    /// <summary>"Updating", "Installing on the phone", …</summary>
+    public string What { get; } = what;
+    public string Step { get; private set; } = "Waiting for the job before it…";
+    public bool Done { get; private set; }
+    public string? Error { get; private set; }
+    public DateTime Started { get; } = DateTime.Now;
+    public string? LogFile { get; private set; }
+
+    /// <summary>Called (on any thread) when the step or the state changed.</summary>
+    public event Action? Changed;
+
+    public string Text { get { lock (_gate) return _log.ToString(); } }
+
+    public void Say(string step)
+    {
+        Step = step;
+        Line("» " + step);
+        Changed?.Invoke();
+    }
+
+    public void Line(string line)
+    {
+        lock (_gate) _log.AppendLine(line);
+    }
+
+    public void Finish(string? error)
+    {
+        Error = error;
+        Done = true;
+        Line(error is null ? "» Done." : "» Failed: " + error);
+        try
+        {
+            var dir = Path.Combine(Paths.Data, "logs");
+            Directory.CreateDirectory(dir);
+            foreach (var old in new DirectoryInfo(dir).GetFiles("*.log").OrderByDescending(f => f.LastWriteTimeUtc).Skip(40)) old.Delete();
+            LogFile = Path.Combine(dir, $"{Started:yyyyMMdd-HHmmss} {App.Name} {What}.log");
+            File.WriteAllText(LogFile, Text);
+        }
+        catch (Exception e) { Log.Write(e, "Job log"); }
+        Changed?.Invoke();
+    }
+}
+
+/// <summary>Builds, installs, updates and removes the apps: PC apps are published from their project into their folder,
+/// phone apps are built with Gradle and put on the phone with adb. One job runs at a time (builds are heavy).</summary>
+internal static class Work
+{
+    private static readonly SemaphoreSlim OneAtATime = new(1, 1);
+
+    /// <summary>Runs the steps after the jobs queued before it. Never throws: a failure ends up in Job.Error.</summary>
+    public static async Task Run(Job job, Func<Job, Task> steps)
+    {
+        await OneAtATime.WaitAsync();
+        try
+        {
+            await Task.Run(() => steps(job));
+            job.Finish(null);
+        }
+        catch (WorkFailed e) { job.Finish(e.Message); }
+        catch (Exception e)
+        {
+            Log.Write(e, $"{job.What} {job.App.Name}");
+            job.Finish(e.Message);
+        }
+        finally { OneAtATime.Release(); }
+    }
+
+    // ---------- PC apps ----------
+
+    /// <summary>Whether AppDeck can stop the app by itself for an update (--quit, or a plain window it may close).
+    /// TapDeck has neither: it can only be ended (asked first). An admin window (CleanDeck) the user must close.</summary>
+    public static StopWay HowToStop(AppInfo a) =>
+        a.QuitArgs is not null ? StopWay.Quit
+        : a.Kind == Kind.Window && !a.Admin ? StopWay.CloseWindow
+        : a.Kind == Kind.Window ? StopWay.UserMust
+        : StopWay.End;
+
+    /// <summary>Install or update a PC app: stop it if it runs, dotnet publish into its folder, start it again
+    /// (out of sight if it was running, normally after a first install).</summary>
+    public static async Task Publish(Job job, bool mayEnd)
+    {
+        var a = job.App;
+        if (a.Source is not { } csproj || !File.Exists(csproj)) throw new WorkFailed($"Its project isn't there: {a.Source}");
+        if (Tools.Dotnet is not { } dotnet) throw new WorkFailed("The .NET SDK isn't installed (dotnet.exe not found).");
+        var folder = Path.GetDirectoryName(a.Path)!;
+        var firstInstall = !File.Exists(a.Path);
+
+        var wasRunning = await Stop(job, mayEnd);
+
+        job.Say($"Building {a.Name} {Sources.CsprojVersion(csproj)}…");
+        var code = await Stream(job, dotnet,
+            $"publish \"{csproj}\" -c Release -r win-x64 --self-contained false -o \"{folder}\" -nologo -nodeReuse:false",
+            Path.GetDirectoryName(csproj)!, null, TimeSpan.FromMinutes(15));
+        if (code != 0)
+        {
+            if (wasRunning) TryStart(job, a, tray: true);
+            throw new WorkFailed("The build failed (see the log).");
+        }
+        if (!File.Exists(a.Path)) throw new WorkFailed($"The build finished but {Path.GetFileName(a.Path)} isn't in {folder}.");
+
+        if (wasRunning) TryStart(job, a, tray: true);
+        else if (firstInstall) TryStart(job, a, tray: false);
+    }
+
+    /// <summary>Stops the app if it runs and waits until no copy of it is left. Returns whether it was running.</summary>
+    public static async Task<bool> Stop(Job job, bool mayEnd)
+    {
+        var a = job.App;
+        var pids = RunningIds(a);
+        if (pids.Count == 0) return false;
+        job.Say($"Closing {a.Name}…");
+        switch (HowToStop(a))
+        {
+            case StopWay.Quit:
+                using (var p = Process.Start(new ProcessStartInfo(a.Path, a.QuitArgs!) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(a.Path) ?? "" }))
+                    if (p is not null) await p.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(30)).Token).ContinueWith(_ => { });
+                break;
+            case StopWay.CloseWindow:
+                foreach (var id in pids)
+                    try { using var p = Process.GetProcessById(id); p.CloseMainWindow(); } catch { }
+                break;
+            case StopWay.End when mayEnd:
+                foreach (var id in pids)
+                    try { using var p = Process.GetProcessById(id); p.Kill(); } catch (Exception e) { job.Line("Couldn't end it: " + e.Message); }
+                break;
+            default:
+                throw new WorkFailed($"{a.Name} is open: close it first, then try again.");
+        }
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < until && RunningIds(a).Count > 0) await Task.Delay(300);
+        if (RunningIds(a).Count > 0) throw new WorkFailed($"{a.Name} is still running: close it, then try again.");
+        await Task.Delay(500);   // the exe's file handle goes a moment after the process
+        return true;
+    }
+
+    public static List<int> RunningIds(AppInfo a) =>
+        Procs.Running([a]).TryGetValue(a.Path, out var ids) ? ids : [];
+
+    private static void TryStart(Job job, AppInfo a, bool tray)
+    {
+        try
+        {
+            job.Say(tray ? $"Starting {a.Name} again…" : $"Starting {a.Name}…");
+            Process.Start(new ProcessStartInfo(a.Path, tray ? a.TrayArgs ?? "" : a.OpenArgs ?? "")
+            {
+                UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(a.Path) ?? ""
+            });
+        }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { job.Line("The admin prompt was cancelled: start it yourself."); }
+        catch (Exception e) { job.Line($"Couldn't start it: {e.Message}"); }
+    }
+
+    // ---------- phone apps ----------
+
+    /// <summary>Builds the APK with Gradle (its release task) and copies it to Apps\Android.</summary>
+    public static async Task BuildApk(Job job)
+    {
+        var a = job.App;
+        if (a.Source is not { } project || !File.Exists(Path.Combine(project, "gradlew.bat"))) throw new WorkFailed($"Its project isn't there: {a.Source}");
+        if (Tools.JavaHome is not { } java) throw new WorkFailed("No JDK found (JAVA_HOME, or Eclipse Adoptium in Program Files).");
+        job.Say($"Building the {a.Name} APK (a few minutes)…");
+        var code = await Stream(job, Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
+            $"/d /s /c \"\"{Path.Combine(project, "gradlew.bat")}\" {a.GradleTask} --no-daemon --console=plain\"", project,
+            new Dictionary<string, string> { ["JAVA_HOME"] = java }, TimeSpan.FromMinutes(30));
+        if (code != 0) throw new WorkFailed("The Gradle build failed (see the log).");
+        var built = Path.Combine(project, a.ApkOut);
+        if (!File.Exists(built)) throw new WorkFailed($"The build finished but the APK isn't at {built}.");
+        Directory.CreateDirectory(Path.GetDirectoryName(a.Path)!);
+        File.Copy(built, a.Path, overwrite: true);
+        job.Line($"Copied to {a.Path}");
+    }
+
+    public static Task InstallOnPhone(Job job, string serial)
+    {
+        if (!File.Exists(job.App.Path)) throw new WorkFailed("There's no APK yet: build it first.");
+        job.Say("Installing on the phone (unlock it if it asks)…");
+        if (Phone.Install(serial, job.App.Path, job.Line) is { } error) throw new WorkFailed(error);
+        return Task.CompletedTask;
+    }
+
+    public static Task RemoveFromPhone(Job job, string serial)
+    {
+        job.Say("Removing it from the phone…");
+        if (job.App.Package is not { } package) throw new WorkFailed("Its package name isn't known.");
+        if (Phone.Uninstall(serial, package, job.Line) is { } error) throw new WorkFailed(error);
+        return Task.CompletedTask;
+    }
+
+    // ---------- running tools ----------
+
+    /// <summary>Runs a build tool with no window, every line into the job's log (the last one as its step). Returns the exit code.</summary>
+    private static async Task<int> Stream(Job job, string exe, string args, string folder, Dictionary<string, string>? env, TimeSpan timeout)
+    {
+        job.Line($"> {Path.GetFileName(exe)} {args}");
+        var info = new ProcessStartInfo(exe, args)
+        {
+            WorkingDirectory = folder, CreateNoWindow = true, UseShellExecute = false,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+        };
+        info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+        info.Environment["DOTNET_NOLOGO"] = "1";
+        if (env is not null) foreach (var (k, v) in env) info.Environment[k] = v;
+        using var p = new Process { StartInfo = info };
+        void Got(string? line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) return;
+            job.Line(line);
+        }
+        p.OutputDataReceived += (_, e) => Got(e.Data);
+        p.ErrorDataReceived += (_, e) => Got(e.Data);
+        p.Start();
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        using var cts = new CancellationTokenSource(timeout);
+        try { await p.WaitForExitAsync(cts.Token); }
+        catch (OperationCanceledException)
+        {
+            try { p.Kill(entireProcessTree: true); } catch { }
+            throw new WorkFailed("It took too long and was stopped.");
+        }
+        return p.ExitCode;
+    }
+}
+
+internal enum StopWay { Quit, CloseWindow, End, UserMust }
+
+/// <summary>A job step that failed in a way the user should read (no stack trace in the log).</summary>
+internal sealed class WorkFailed(string message) : Exception(message);
