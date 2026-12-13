@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -119,7 +119,10 @@ internal static class Cleanup
 
         // its folder: only a folder of its own inside Apps (never Apps itself, Android or Share, never a folder outside)
         job.Say("Moving its folder to the Recycle Bin…");
-        if (!IsOwnFolder(folder, Catalog.AppsRoot)) throw new WorkFailed($"{folder} isn't an app folder inside {Catalog.AppsRoot}: not removed.");
+        // (or the folder AppDeck made for it in the folder picked when installing it)
+        var chosen = State.For(a.Id).InstallPath is { } placed && string.Equals(placed, a.Path, StringComparison.OrdinalIgnoreCase)
+                     && Path.GetDirectoryName(Path.GetDirectoryName(placed)) is { } placedRoot && IsOwnFolder(folder, placedRoot);
+        if (!chosen && !IsOwnFolder(folder, Catalog.AppsRoot)) throw new WorkFailed($"{folder} isn't an app folder inside {Catalog.AppsRoot}: not removed.");
         if (!Recycle(folder)) throw new WorkFailed($"Couldn't move {folder} to the Recycle Bin (is a file in it open?).");
         notes.Add($"Folder {folder} (in the Recycle Bin)");
 

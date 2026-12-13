@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Text;
 
@@ -113,6 +113,38 @@ internal static class Work
 
         if (wasRunning) TryStart(job, a, tray: true);
         else if (firstInstall) TryStart(job, a, tray: false);
+    }
+
+    /// <summary>Install, update, reinstall or change the version of a PC app from its GitHub release: stop it if it runs,
+    /// download the release's exe as the app's exe (at <paramref name="target"/>), start it again (out of sight if it was
+    /// running, normally after a first install).</summary>
+    public static async Task InstallRelease(Job job, Release release, string target, bool mayEnd)
+    {
+        var a = job.App;
+        var asset = release.Assets.FirstOrDefault(x => x.Name.Equals(a.AssetName, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new WorkFailed($"Release {release.Tag} has no {a.AssetName}.");
+        var firstInstall = !File.Exists(target);
+        var wasRunning = !firstInstall && await Stop(job, mayEnd);
+        job.Say($"Downloading {a.Name} {release.Version} ({Store.Size(asset.Size)})…");
+        job.Line($"From {asset.Url}");
+        job.Line($"To {target}");
+        await Store.Download(asset, target, p => job.Say($"Downloading {a.Name} {release.Version}… {p:0%}"));
+        job.Line(asset.Sha256 is null ? "Size checked." : "Size and SHA-256 checked.");
+        var started = a with { Path = target };
+        if (wasRunning) TryStart(job, started, tray: true);
+        else if (firstInstall) TryStart(job, started, tray: false);
+    }
+
+    /// <summary>Downloads a phone app's APK from its GitHub release into Apps\Android (to install on the phone from there).</summary>
+    public static async Task DownloadApk(Job job, Release release)
+    {
+        var a = job.App;
+        var asset = release.Assets.FirstOrDefault(x => x.Name.Equals(a.AssetName, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new WorkFailed($"Release {release.Tag} has no {a.AssetName}.");
+        job.Say($"Downloading the {a.Name} APK {release.Version}…");
+        job.Line($"From {asset.Url}");
+        await Store.Download(asset, a.Path, p => job.Say($"Downloading the {a.Name} APK {release.Version}… {p:0%}"));
+        job.Line($"Saved as {a.Path}");
     }
 
     /// <summary>Stops the app if it runs and waits until no copy of it is left. Returns whether it was running.</summary>
