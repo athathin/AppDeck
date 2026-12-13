@@ -50,7 +50,8 @@ internal sealed class MainWindow : Window
     private bool _checking, _phoneChecking;
     /// <summary>Hidden apps are on the page too (footer: "Hidden apps").</summary>
     private bool _showHidden;
-    private readonly Button _hiddenButton = new() { Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 10, 0), FontSize = 12, Visibility = Visibility.Collapsed };
+    private readonly Button _hiddenButton = new() { Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(10, 0, 0, 0), FontSize = 12, Visibility = Visibility.Collapsed };
+    private static readonly Brush PinnedBg = new SolidColorBrush(Color.FromArgb(0x33, 0x7C, 0x5C, 0xFF));   // (the accent, faint: a pinned app's pin button)
     private readonly DispatcherTimer _storeTimer = new() { Interval = TimeSpan.FromMinutes(30) };
     private DetailsWindow? _details;
 
@@ -187,20 +188,20 @@ internal sealed class MainWindow : Window
 
     private UIElement Footer()
     {
-        var bar = new DockPanel { Margin = new Thickness(28, 8, 28, 10) };
-        var version = new TextBlock { Text = Brand.Name + " " + App.VersionText, FontSize = 12, Foreground = R("Muted"), VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(version, Dock.Right);
-        bar.Children.Add(version);
-        var updates = new Button { Content = "Settings", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 14, 0), FontSize = 12 };
-        Named(updates, "Settings");
-        updates.Click += (_, _) => SettingsKit.Show(this);
-        DockPanel.SetDock(updates, Dock.Right);
-        bar.Children.Add(updates);
+        // Settings on the left (where GameDeck has it), the counts and the version on the right
+        var bar = new DockPanel { Margin = new Thickness(28, 8, 28, 10), LastChildFill = false };
+        var settings = new Button { Content = "Settings", Padding = new Thickness(12, 4, 12, 4), FontSize = 12 };
+        Named(settings, "Settings");
+        settings.Click += (_, _) => SettingsKit.Show(this);
+        bar.Children.Add(settings);
         Named(_hiddenButton, "Hidden apps");
         _hiddenButton.Click += (_, _) => { _showHidden = !_showHidden; Rebuild(); };
-        DockPanel.SetDock(_hiddenButton, Dock.Right);
         bar.Children.Add(_hiddenButton);
+        var version = new TextBlock { Text = Brand.Name + " " + App.VersionText, FontSize = 12, Foreground = R("Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
+        DockPanel.SetDock(version, Dock.Right);
+        bar.Children.Add(version);
         _status.Foreground = R("Muted");
+        DockPanel.SetDock(_status, Dock.Right);
         bar.Children.Add(_status);
         return new Border { Background = R("Panel"), BorderBrush = R("Line"), BorderThickness = new Thickness(0, 1, 0, 0), Child = bar };
     }
@@ -620,9 +621,15 @@ internal sealed class MainWindow : Window
         buttons.Children.Add(more);
 
         var pinned = Saved(a).Pinned;
-        var pin = IconButton(pinned ? "\uE841" : "\uE718", pinned ? $"Unpin {a.Name}" : $"Pin {a.Name} to top");
+        // (the same whole pin both ways: Segoe's "pinned" glyph is only the pin's head and looked broken; a pinned app's pin
+        // is in the accent color on a tinted button)
+        var pin = IconButton("\uE718", pinned ? $"Unpin {a.Name}" : $"Pin {a.Name} to top");
         pin.Margin = new Thickness(8, 0, 0, 0);
-        if (pinned) ((TextBlock)pin.Content).Foreground = R("Accent");
+        if (pinned)
+        {
+            ((TextBlock)pin.Content).Foreground = R("Accent");
+            pin.Background = PinnedBg;
+        }
         pin.Click += (_, _) => TogglePin(a);
         DockPanel.SetDock(pin, Dock.Right);
         buttons.Children.Add(pin);
