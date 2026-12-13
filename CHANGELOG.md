@@ -3,6 +3,18 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › Updates).
 
+## 0.2.0 (13 Dec 2026)
+
+New:
+- **Install from GitHub**: Install downloads the app from its latest release (size and checksum checked) into a folder you
+  pick, so AppDeck on its own is enough to get every Deck app. Phone apps download their APK the same way.
+- **Update** installs a newer release; Update all includes them.
+- **App details**: click a card for its screenshots, features and the latest release with its notes. ‹ › go to the other apps.
+- **Pin to top** on each card, and **Open** shows the installed version.
+- **⋯ menu**: Choose version, Release notes, Launch options, Show in Explorer, Add desktop shortcut, Reinstall, Uninstall,
+  GitHub repository, All releases, Pin to top and Hide app (Hidden apps at the bottom brings them back).
+- Apps that aren't installed show their own icon.
+
 ## 0.1.0 (13 Dec 2026)
 
 The first release on GitHub. Version numbers start again from 0.1.0 here.

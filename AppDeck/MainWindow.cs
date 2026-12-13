@@ -333,8 +333,7 @@ internal sealed class MainWindow : Window
     private bool ApkOutOfDate(AppInfo a) => a.Kind == Kind.Phone && a.Source is not null && Fact(a).UpdateReady;
 
     /// <summary>The APK's version code (read with aapt2, cached per build).</summary>
-    private static long ApkCode(AppInfo a) => Fact0(a) ? Sources.ApkVersion(a.Path)?.Code ?? 0 : 0;
-    private static bool Fact0(AppInfo a) => File.Exists(a.Path);
+    private static long ApkCode(AppInfo a) => File.Exists(a.Path) ? Sources.ApkVersion(a.Path)?.Code ?? 0 : 0;
 
     /// <summary>What the phone has of it; null = not installed (or no phone).</summary>
     private OnPhone? OnThePhone(AppInfo a) => a.Package is { } p && _onPhone.TryGetValue(p, out var v) ? v : null;
@@ -1028,6 +1027,12 @@ internal sealed class MainWindow : Window
                     : $"{a.Name} has no release with {a.AssetName} on GitHub yet.", ["OK"]);
             return;
         }
+        await InstallInto(a, release);
+    }
+
+    /// <summary>A first install of the given release: asks for the folder, downloads it there, remembers where it went.</summary>
+    private async Task InstallInto(AppInfo a, Release release)
+    {
         var root = InstallFolder.Show(this, a.Name, State.Current.InstallRoot ?? Catalog.AppsRoot, Catalog.AppsRoot);
         if (root is null) return;
         var target = Catalog.InstallTarget(a, root);
@@ -1098,18 +1103,7 @@ internal sealed class MainWindow : Window
             [$"Install {r.Version}", "Cancel"]);
         if (answer != $"Install {r.Version}") return;
         if (installed) await FromRelease(a, r, "Installing " + r.Version);
-        else
-        {
-            var root = InstallFolder.Show(this, a.Name, State.Current.InstallRoot ?? Catalog.AppsRoot, Catalog.AppsRoot);
-            if (root is null) return;
-            var target = Catalog.InstallTarget(a, root);
-            var job = await Start(a, "Installing", j => Work.InstallRelease(j, r, target, mayEnd: false));
-            if (job.Error is not null) return;
-            State.For(a.Id).InstallPath = string.Equals(target, a.Path, StringComparison.OrdinalIgnoreCase) ? null : target;
-            State.Save();
-            _apps = Catalog.Load();
-            await CheckAsync(force: true);
-        }
+        else await InstallInto(a, r);
     }
 
     // ---------- the rest of the ⋯ menu ----------
@@ -1182,10 +1176,6 @@ internal sealed class MainWindow : Window
         _details.Show();
     }
 
-    internal void OpenApp(AppInfo a) => Open(a);
-    internal Task UpdateApp(AppInfo a) => Update(a);
-    internal Task InstallApp(AppInfo a) => Install(a);
-    internal ContextMenu MenuFor(AppInfo a) => MoreMenu(a);
     internal void OpenUrl(string url) => Shell(url);
 
     private void Shell(string file, string args = "")

@@ -45,6 +45,10 @@ internal sealed class DetailsWindow : Window
         UseLayoutRounding = true;
         ShowInTaskbar = false;
         App.DarkTitleBar(this);
+        _header.Background = R("Panel");
+        _header.BorderBrush = R("Line");
+        _header.BorderThickness = new Thickness(0, 0, 0, 1);
+        _viewer.Margin = new Thickness(0, 0, 0, 24);
         Content = _scroll;
         PreviewKeyDown += OnKey;
         Build();
@@ -100,11 +104,12 @@ internal sealed class DetailsWindow : Window
     {
         Title = _app.Name;
         var info = _shown = Store.Get(_app.Repo);
+        // the header and the picture viewer are kept from page to page: take them off the old page first
+        // (WPF won't put an element in a second parent: the new page would stop at the header)
+        foreach (var kept in new FrameworkElement[] { _header, _viewer })
+            if (kept.Parent is Panel old) old.Children.Remove(kept);
         var page = new StackPanel();
         _header.Child = Header();
-        _header.Background = R("Panel");
-        _header.BorderBrush = R("Line");
-        _header.BorderThickness = new Thickness(0, 0, 0, 1);
         page.Children.Add(_header);
 
         var body = new Grid { Margin = new Thickness(32, 28, 32, 10) };
@@ -303,7 +308,6 @@ internal sealed class DetailsWindow : Window
             }
             panel.Children.Add(thumbs);
         }
-        _viewer.Margin = new Thickness(0, 0, 0, 24);
         _viewer.Child = panel;
     }
 

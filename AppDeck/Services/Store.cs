@@ -31,8 +31,6 @@ internal sealed class StoreInfo
     public List<Feature> Features { get; set; } = [];
     public string? ReleasesETag { get; set; }
     public DateTime Fetched { get; set; }
-
-    public Release? Latest => Releases.FirstOrDefault();
 }
 
 /// <summary>
@@ -99,18 +97,20 @@ internal static class Store
     public static async Task<bool> RefreshAsync(IEnumerable<string> repos, bool force = false)
     {
         var changed = false;
-        foreach (var repo in repos.Distinct(StringComparer.OrdinalIgnoreCase))
+        // a few at a time: 16 repos one after the other took several seconds
+        await Parallel.ForEachAsync(repos.Distinct(StringComparer.OrdinalIgnoreCase), new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (repo, _) =>
         {
-            if (DateTime.UtcNow < _pausedUntil) break;
+            if (DateTime.UtcNow < _pausedUntil) return;
             var known = Get(repo);
             try
             {
-                if (force || known is null || DateTime.UtcNow - known.Fetched >= Fresh) changed |= await ReadAsync(repo, known);
+                var any = force || known is null || DateTime.UtcNow - known.Fetched >= Fresh ? await ReadAsync(repo, known) : false;
                 // its icon, for when it isn't installed (raw.githubusercontent.com: no API limit)
-                if (IconFile(repo) is null && Get(repo) is { Releases.Count: > 0 } && await ImageAsync(repo, IconPath(repo)) is not null) changed = true;
+                if (IconFile(repo) is null && Get(repo) is { Releases.Count: > 0 } && await ImageAsync(repo, IconPath(repo)) is not null) any = true;
+                if (any) changed = true;
             }
             catch (Exception e) { Log.Write(e, "Store read " + repo); }
-        }
+        });
         return changed;
     }
 
