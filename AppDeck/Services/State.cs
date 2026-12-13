@@ -98,6 +98,8 @@ internal static class Paths
     public static string State => Path.Combine(Data, "state.json");
     public static string ErrorLog => Path.Combine(Data, "error.log");
     public static string QuitRequest => Path.Combine(Data, "quit.request");
+    /// <summary>"AppDeck.exe --uninstall Name" (an app's own Uninstall button) for the AppDeck already running.</summary>
+    public static string UninstallRequest => Path.Combine(Data, "uninstall.request");
 }
 
 internal static class Log

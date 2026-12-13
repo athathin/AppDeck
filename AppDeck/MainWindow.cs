@@ -191,9 +191,9 @@ internal sealed class MainWindow : Window
         var version = new TextBlock { Text = Brand.Name + " " + App.VersionText, FontSize = 12, Foreground = R("Muted"), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(version, Dock.Right);
         bar.Children.Add(version);
-        var updates = new Button { Content = "Updates", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 14, 0), FontSize = 12 };
-        Named(updates, "Updates");
-        updates.Click += (_, _) => UpdatesPanel.ShowWindow(this);
+        var updates = new Button { Content = "Settings", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 14, 0), FontSize = 12 };
+        Named(updates, "Settings");
+        updates.Click += (_, _) => SettingsKit.Show(this);
         DockPanel.SetDock(updates, Dock.Right);
         bar.Children.Add(updates);
         Named(_hiddenButton, "Hidden apps");
@@ -963,6 +963,20 @@ internal sealed class MainWindow : Window
             State.Save();
             Rebuild();
         }
+    }
+
+    /// <summary>An app's own Uninstall button (via "--uninstall Name"): the same questions as Uninstall… in its menu.</summary>
+    public void UninstallByName(string name)
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        Activate();
+        if (_apps.FirstOrDefault(a => a.Kind != Kind.Phone && a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is not { } app)
+        {
+            Ask.Show(this, $"{name} isn't one of {Brand.Name}'s apps", $"Uninstall it from Windows' Settings › Apps instead.", ["OK"]);
+            return;
+        }
+        _ = Uninstall(app);
     }
 
     private async Task Uninstall(AppInfo a)

@@ -37,4 +37,8 @@
 		<InternalsVisibleTo Include="AppDeck.Tests" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<!-- the text of the theme, read again with light colors in the light look (Updates/Theme.cs) -->
+		<EmbeddedResource Include="Theme.xaml" LogicalName="Theme.xaml" />
+	</ItemGroup>
 </Project>

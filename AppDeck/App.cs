@@ -42,14 +42,24 @@ internal static class Program
         bool first;
         try { first = mutex.WaitOne(0); }
         catch (AbandonedMutexException) { first = true; }
+        var uninstall = UninstallArgument(args);
         if (!first)
         {
+            if (uninstall is not null) try { File.WriteAllText(Paths.UninstallRequest, uninstall); } catch { }
             show.Set();
             return 0;
         }
+        App.PendingUninstall = uninstall;
         try { new App(show).Run(); }
         finally { mutex.ReleaseMutex(); }
         return 0;
+    }
+
+    /// <summary>The app named by "--uninstall Name", if given.</summary>
+    private static string? UninstallArgument(string[] args)
+    {
+        var i = Array.FindIndex(args, a => a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase));
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
     }
 
     /// <summary>"AppDeck.exe --quit": asks the running AppDeck to exit and waits up to 10 s for it to be gone.</summary>
@@ -76,6 +86,9 @@ internal sealed class App(EventWaitHandle show) : Application
     public static string VersionText =>
         Assembly.GetExecutingAssembly().GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "0.0.0";
 
+    /// <summary>An app to uninstall as soon as the window is up (started by that app's own Uninstall button).</summary>
+    public static string? PendingUninstall;
+
     private MainWindow? _window;
     private FileSystemWatcher? _quitWatcher;
 
@@ -100,6 +113,7 @@ internal sealed class App(EventWaitHandle show) : Application
         _window.Show();
         WatchForQuit();
         Updater.AfterStart(_window);
+        if (PendingUninstall is { } name) _window.UninstallByName(name);
 
         new Thread(() =>
         {
@@ -123,10 +137,17 @@ internal sealed class App(EventWaitHandle show) : Application
         try
         {
             try { File.Delete(Paths.QuitRequest); } catch { }
+            try { File.Delete(Paths.UninstallRequest); } catch { }
             _quitWatcher = new FileSystemWatcher(Paths.Data, "*.request") { EnableRaisingEvents = true };
             void Seen(object _, FileSystemEventArgs e) => Dispatcher.BeginInvoke(() =>
             {
                 if (string.Equals(e.FullPath, Paths.QuitRequest, StringComparison.OrdinalIgnoreCase)) Shutdown();
+                else if (string.Equals(e.FullPath, Paths.UninstallRequest, StringComparison.OrdinalIgnoreCase) && _window is not null)
+                {
+                    string? name = null;
+                    try { name = File.ReadAllText(Paths.UninstallRequest).Trim(); File.Delete(Paths.UninstallRequest); } catch { }
+                    if (!string.IsNullOrEmpty(name)) _window.UninstallByName(name);
+                }
             });
             _quitWatcher.Created += Seen;
             _quitWatcher.Changed += Seen;
@@ -134,13 +155,13 @@ internal sealed class App(EventWaitHandle show) : Application
         catch (Exception e) { Log.Write(e, "Quit watcher"); }
     }
 
-    /// <summary>Gives a window Windows' dark title bar.</summary>
+    /// <summary>Gives a window Windows' title bar in the app's look (dark or light).</summary>
     public static void DarkTitleBar(Window window) => window.SourceInitialized += (_, _) =>
     {
         try
         {
             var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
-            var on = 1;
+            var on = Theme.TitleBarDark;
             DwmSetWindowAttribute(handle, 20, ref on, sizeof(int));   // DWMWA_USE_IMMERSIVE_DARK_MODE
         }
         catch { }
