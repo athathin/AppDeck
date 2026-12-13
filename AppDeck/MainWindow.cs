@@ -428,7 +428,8 @@ internal sealed class MainWindow : Window
         var running = _apps.Count(a => _running.ContainsKey(a.Path));
         var busy = _jobs.Values.Count(j => !j.Done);
         var phone = Phone();
-        _status.Text = $"{_apps.Count(a => a.Kind != Kind.Phone)} PC apps  ·  {running} running"
+        var mobile = _apps.Count(a => a.Kind == Kind.Phone);
+        _status.Text = $"{_apps.Count(a => a.Kind != Kind.Phone)} PC apps  ·  {mobile} mobile app{(mobile == 1 ? "" : "s")}  ·  {running} running"
                        + (ready > 0 ? $"  ·  {ready} update{(ready == 1 ? "" : "s")} ready" : "")
                        + (busy > 0 ? $"  ·  {busy} job{(busy == 1 ? "" : "s")} running" : "")
                        + (phone is not null ? $"  ·  {phone.Model} connected" : "")
