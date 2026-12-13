@@ -22,11 +22,16 @@ AppDeck is the home of the Deck apps: one card per app with its version, whether
 | Feature | Preview |
 | :-- | :-- |
 | **Every app on one page**<br>Each Deck app with its version, what it does, whether it is running or starts with Windows, and Open, Update and more. Sort by name, last updated or last opened. | <a href="docs/screenshots/apps.png"><img src="docs/screenshots/apps.png" width="460" alt="Every app on one page"></a> |
+| **App details**<br>A click on a card: screenshots, features and the latest release with its notes, from the app's GitHub page, with Open, Update, Pin and the ⋯ menu. | <a href="docs/screenshots/details.png"><img src="docs/screenshots/details.png" width="460" alt="App details"></a> |
 
 ## Everything it does
 
 - **Cards** for the 11 PC apps and the phone apps: version, running, starts with Windows, update ready.
-- **Open, install, update, remove** with one click; **Update all** does every app in turn, one at a time, with a live log.
+- **Install from GitHub**: Install downloads the app from its latest release into the folder you pick, so AppDeck alone is
+  enough to get every Deck app. **Update** installs a newer release; **Update all** does every app in turn, with a live log.
+- **App details**: screenshots, features and the latest release of each app, ‹ › to go through them.
+- **⋯ menu**: choose a version, release notes, launch options, show in Explorer, desktop shortcut, reinstall, uninstall,
+  GitHub links, pin to top and hide.
 - **Phone apps**: sees which ones a phone connected by USB has, and their versions.
 - **Sort and search**: by name, last updated or last opened.
 

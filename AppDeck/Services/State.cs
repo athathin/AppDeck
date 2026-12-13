@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 
 namespace AppDeck.Services;
@@ -11,6 +11,14 @@ internal sealed class AppState
     public DateTime? LastOpened { get; set; }
     /// <summary>The exe's write time the user has seen (opened, or first found): a newer one shows "New build".</summary>
     public DateTime? SeenWrite { get; set; }
+    /// <summary>Installed somewhere else than its usual place (the install dialog's folder): the exe's full path.</summary>
+    public string? InstallPath { get; set; }
+    /// <summary>Shown first, before the others ("Pin to top").</summary>
+    public bool Pinned { get; set; }
+    /// <summary>Left out of the list ("Hide app"); the footer's "Hidden apps" brings it back.</summary>
+    public bool Hidden { get; set; }
+    /// <summary>Extra command-line arguments for Open ("Launch options…").</summary>
+    public string? LaunchArgs { get; set; }
 }
 
 internal sealed class Saved
@@ -19,6 +27,8 @@ internal sealed class Saved
     public SortBy Sort { get; set; } = SortBy.Name;
     /// <summary>The phone picked when more than one is connected (adb serial).</summary>
     public string? PhoneSerial { get; set; }
+    /// <summary>The folder new installs go into (the install dialog's choice); null = Catalog.AppsRoot.</summary>
+    public string? InstallRoot { get; set; }
 }
 
 /// <summary>What AppDeck remembers (state.json in its data folder): sort order, and per app when it was opened and which build was seen.</summary>

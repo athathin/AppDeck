@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 
@@ -50,7 +50,13 @@ internal sealed record AppInfo(
     string? Package = null,
     /// <summary>Phone: the Gradle task that builds the APK and where the APK comes out (relative to Source).</summary>
     string GradleTask = "assembleRelease",
-    string ApkOut = @"app\build\outputs\apk\release\app-release.apk");
+    string ApkOut = @"app\build\outputs\apk\release\app-release.apk",
+    /// <summary>Its GitHub repo (github.com/athathin/Repo): releases to install from, README for the details page.</summary>
+    string? Repo = null)
+{
+    /// <summary>The release file that is this app: "&lt;Repo&gt;-win-x64.exe" for a PC app, "&lt;Name&gt;.apk" for a phone app.</summary>
+    public string? AssetName => Repo is null ? null : Kind == Kind.Phone ? System.IO.Path.GetFileName(Path) : $"{Repo}-win-x64.exe";
+}
 
 /// <summary>What AppDeck last read about an app: whether its exe is there, its build time and version, its icon, autostart,
 /// and what its project has (the version and when its code last changed), for "update ready".</summary>
@@ -68,7 +74,21 @@ internal static class Catalog
     private static readonly string ProjectsRoot = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Claude Work Backup", "Projects");
     private const string GameDeckExe = @"C:\Programs\GameDeck-win-x64.exe";
 
-    public static string AppsRoot { get; set; } = Environment.GetEnvironmentVariable("APPDECK_APPS") ?? System.IO.Path.Combine(ProjectsRoot, "Apps");
+    /// <summary>Where the apps are: the Projects\Apps folder on the PC they're made on, else %LocalAppData%\Programs\Deck apps
+    /// (no admin needed). The install dialog can put an app somewhere else (remembered per app: AppState.InstallPath).</summary>
+    public static string AppsRoot { get; set; } = Environment.GetEnvironmentVariable("APPDECK_APPS") ??
+        (Directory.Exists(System.IO.Path.Combine(ProjectsRoot, "Apps")) ? System.IO.Path.Combine(ProjectsRoot, "Apps")
+            : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Deck apps"));
+
+    /// <summary>Where a fresh install goes inside <paramref name="root"/>: its usual folder name (TapDeck PC) and file name.</summary>
+    public static string InstallTarget(AppInfo a, string root)
+    {
+        var parent = System.IO.Path.GetDirectoryName(a.Path) ?? "";
+        var folder = string.Equals(System.IO.Path.GetDirectoryName(parent), AppsRoot, StringComparison.OrdinalIgnoreCase) || parent.Length == 0
+            ? System.IO.Path.GetFileName(parent) : a.Name;
+        if (string.IsNullOrEmpty(folder)) folder = a.Name;
+        return System.IO.Path.Combine(root, folder, System.IO.Path.GetFileName(a.Path));
+    }
     private static string Apps(string rest) => System.IO.Path.Combine(AppsRoot, rest);
     private static string Project(string name) => System.IO.Path.Combine(ProjectsRoot, name);
     private static string Data(string name) => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), name);
@@ -78,20 +98,20 @@ internal static class Catalog
         bool quit = true, bool tray = true, bool admin = false, string? logonTask = null) =>
         new(name.ToLowerInvariant(), name, tagline, description, Apps($@"{folder ?? name}\{name}.exe"), Project(name), Section.Apps, kind,
             QuitArgs: quit ? "--quit" : null, LogonTask: logonTask, Source: Project($@"{name}\{name}\{name}.csproj"), DataDir: Data(name),
-            TrayArgs: tray ? "--tray" : null, Admin: admin);
+            TrayArgs: tray ? "--tray" : null, Admin: admin, Repo: name);
 
     /// <summary>A phone app: Projects\Name-Android, its APK in Apps\Android\Name.apk, wearing its PC app's icon.</summary>
     private static AppInfo Phone(string name, string tagline, string description, string package, string iconFrom,
         string gradleTask = "assembleRelease", string apkOut = @"app\build\outputs\apk\release\app-release.apk") =>
         new(name.ToLowerInvariant() + "-android", name + " for Android", tagline, description, Apps($@"Android\{name}.apk"),
             Project(name + "-Android"), Section.Phone, Kind.Phone, IconFrom: iconFrom, Source: Project(name + "-Android"),
-            Package: package, GradleTask: gradleTask, ApkOut: apkOut);
+            Package: package, GradleTask: gradleTask, ApkOut: apkOut, Repo: name + "-Android");
 
     public static IReadOnlyList<AppInfo> Known =>
     [
         new("gamedeck", "GameDeck", "Your game library",
             "Every game from Steam, Epic, GOG and the rest in one library, with playtime, Big Picture mode and your phone as a remote. Updates itself from its GitHub releases.",
-            GameDeckExe, Project("GameDeck"), Section.Apps, Kind.Tray, DataDir: Data("GameDeck"), SelfUpdating: true),
+            GameDeckExe, Project("GameDeck"), Section.Apps, Kind.Tray, DataDir: Data("GameDeck"), SelfUpdating: true, Repo: "GameDeck"),
         Deck("ChatDeck", "Offline AI chat",
             "Chats with local models on Ollama, a Code mode, files to ask about, and a Memory it keeps. Can use the PC when you allow it."),
         Deck("CleanDeck", "Uninstall, without leftovers",
@@ -136,6 +156,15 @@ internal static class Catalog
     public static List<AppInfo> Load()
     {
         var all = Known.ToList();
+        // apps installed somewhere else than their usual place (picked in the install dialog)
+        for (var i = 0; i < all.Count; i++)
+            if (State.Current.Apps.TryGetValue(all[i].Id, out var st) && st.InstallPath is { Length: > 0 } moved && moved != all[i].Path)
+            {
+                var oldPath = all[i].Path;
+                for (var j = 0; j < all.Count; j++)
+                    if (string.Equals(all[j].IconFrom, oldPath, StringComparison.OrdinalIgnoreCase)) all[j] = all[j] with { IconFrom = moved };
+                all[i] = all[i] with { Path = moved };
+            }
         var paths = new HashSet<string>(all.Select(a => a.Path), StringComparer.OrdinalIgnoreCase);
         try
         {

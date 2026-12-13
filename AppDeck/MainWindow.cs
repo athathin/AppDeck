@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -48,6 +48,11 @@ internal sealed class MainWindow : Window
     private string _phoneSignature = "";
     private int _columns;
     private bool _checking, _phoneChecking;
+    /// <summary>Hidden apps are on the page too (footer: "Hidden apps").</summary>
+    private bool _showHidden;
+    private readonly Button _hiddenButton = new() { Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 10, 0), FontSize = 12, Visibility = Visibility.Collapsed };
+    private readonly DispatcherTimer _storeTimer = new() { Interval = TimeSpan.FromMinutes(30) };
+    private DetailsWindow? _details;
 
     public MainWindow()
     {
@@ -83,6 +88,7 @@ internal sealed class MainWindow : Window
         _scroll.SizeChanged += (_, _) => { if (Columns() != _columns) Rebuild(); };
         _timer.Tick += async (_, _) => await CheckAsync();
         _phoneTimer.Tick += async (_, _) => await CheckPhoneAsync();
+        _storeTimer.Tick += async (_, _) => await RefreshStoreAsync();
         IsVisibleChanged += (_, _) => _timer.IsEnabled = _phoneTimer.IsEnabled = IsVisible;
         StateChanged += (_, _) => _timer.IsEnabled = _phoneTimer.IsEnabled = WindowState != WindowState.Minimized;
         Activated += async (_, _) => await CheckAsync();
@@ -92,10 +98,11 @@ internal sealed class MainWindow : Window
         Loaded += async (_, _) =>
         {
             await CheckAsync(force: true);
-            await Task.WhenAll(LoadTasksAsync(), CheckPhoneAsync());
+            await Task.WhenAll(LoadTasksAsync(), CheckPhoneAsync(), RefreshStoreAsync());
         };
         _timer.Start();
         _phoneTimer.Start();
+        _storeTimer.Start();
     }
 
     private static Brush R(string key) => (Brush)Application.Current.Resources[key];
@@ -152,7 +159,7 @@ internal sealed class MainWindow : Window
         refresh.Click += async (_, _) =>
         {
             _apps = Catalog.Load();
-            await Task.WhenAll(LoadTasksAsync(), CheckPhoneAsync(force: true));
+            await Task.WhenAll(LoadTasksAsync(), CheckPhoneAsync(force: true), RefreshStoreAsync(force: true));
         };
         tools.Children.Add(refresh);
         bar.Children.Add(tools);
@@ -189,6 +196,10 @@ internal sealed class MainWindow : Window
         updates.Click += (_, _) => UpdatesPanel.ShowWindow(this);
         DockPanel.SetDock(updates, Dock.Right);
         bar.Children.Add(updates);
+        Named(_hiddenButton, "Hidden apps");
+        _hiddenButton.Click += (_, _) => { _showHidden = !_showHidden; Rebuild(); };
+        DockPanel.SetDock(_hiddenButton, Dock.Right);
+        bar.Children.Add(_hiddenButton);
         _status.Foreground = R("Muted");
         bar.Children.Add(_status);
         return new Border { Background = R("Panel"), BorderBrush = R("Line"), BorderThickness = new Thickness(0, 1, 0, 0), Child = bar };
@@ -210,6 +221,20 @@ internal sealed class MainWindow : Window
         _tasks = await Task.Run(() => Procs.Tasks(names));
         await CheckAsync(force: true);
     }
+
+    /// <summary>The apps' GitHub releases and READMEs (at most every half hour unless forced); redraws when something changed.</summary>
+    private async Task RefreshStoreAsync(bool force = false)
+    {
+        try
+        {
+            var repos = _apps.Select(a => a.Repo).OfType<string>().ToList();
+            if (await Store.RefreshAsync(repos, force) || force) Rebuild();
+        }
+        catch (Exception e) { Log.Write(e, "Store refresh"); }
+    }
+
+    /// <summary>For the details window: what the card knows.</summary>
+    internal AppFacts FactsFor(AppInfo a) => Fact(a);
 
     /// <summary>The facts read at the last check; an app new since then is read now.</summary>
     private AppFacts Fact(AppInfo a) =>
@@ -281,14 +306,23 @@ internal sealed class MainWindow : Window
 
     private IEnumerable<AppInfo> Visible()
     {
-        var q = _apps.Where(a => Catalog.Matches(a, _search.Text));
-        return State.Current.Sort switch
+        var q = _apps.Where(a => Catalog.Matches(a, _search.Text) && (_showHidden || !Saved(a).Hidden));
+        var sorted = State.Current.Sort switch
         {
             SortBy.Updated => q.OrderByDescending(a => Fact(a).Written ?? DateTime.MinValue).ThenBy(a => a.Name),
             SortBy.Opened => q.OrderByDescending(a => State.For(a.Id).LastOpened ?? DateTime.MinValue).ThenBy(a => a.Name),
             _ => q.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
         };
+        return sorted.OrderBy(a => Saved(a).Pinned ? 0 : 1);   // pinned first (a stable sort keeps the rest in order)
     }
+
+    /// <summary>The apps on the page right now, in their order (the details window's ‹ › go through them).</summary>
+    internal IReadOnlyList<AppInfo> VisibleApps => Visible().ToList();
+
+    /// <summary>The same app as it is now (its path may have changed with an install somewhere else).</summary>
+    internal AppInfo Current(AppInfo a) => _apps.FirstOrDefault(x => x.Id == a.Id) ?? a;
+
+    private static AppState Saved(AppInfo a) => State.Current.Apps.TryGetValue(a.Id, out var s) ? s : new AppState();
 
     // ---------- what each app needs ----------
 
@@ -299,8 +333,7 @@ internal sealed class MainWindow : Window
     private bool ApkOutOfDate(AppInfo a) => a.Kind == Kind.Phone && a.Source is not null && Fact(a).UpdateReady;
 
     /// <summary>The APK's version code (read with aapt2, cached per build).</summary>
-    private static long ApkCode(AppInfo a) => Fact0(a) ? Sources.ApkVersion(a.Path)?.Code ?? 0 : 0;
-    private static bool Fact0(AppInfo a) => File.Exists(a.Path);
+    private static long ApkCode(AppInfo a) => File.Exists(a.Path) ? Sources.ApkVersion(a.Path)?.Code ?? 0 : 0;
 
     /// <summary>What the phone has of it; null = not installed (or no phone).</summary>
     private OnPhone? OnThePhone(AppInfo a) => a.Package is { } p && _onPhone.TryGetValue(p, out var v) ? v : null;
@@ -314,8 +347,26 @@ internal sealed class MainWindow : Window
         Phone() is not null && OnThePhone(a) is { } on && a.Source is { } src &&
         Sources.Gradle(Path.Combine(src, "app", "build.gradle.kts")) is { Code: > 0 } g && g.Code > on.Code;
 
-    private int UpdatesReady() =>
-        _apps.Count(a => !Busy(a) && (PcUpdate(a) || ApkOutOfDate(a) || PhoneBehind(a)));
+    /// <summary>The newest GitHub release that has this app's file (exe or APK); null when there's none (or it wasn't read yet).</summary>
+    internal static Release? Latest(AppInfo a) => Store.Get(a.Repo)?.Releases.FirstOrDefault(r => HasFile(r, a));
+
+    internal static bool HasFile(Release r, AppInfo a) => r.Assets.Any(x => x.Name.Equals(a.AssetName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The releases that have this app's file, newest first ("Choose version").</summary>
+    internal static List<Release> Releases(AppInfo a) => Store.Get(a.Repo)?.Releases.Where(r => HasFile(r, a)).ToList() ?? [];
+
+    /// <summary>An installed PC app with a newer release on GitHub.</summary>
+    internal bool ReleaseUpdate(AppInfo a) =>
+        a.Kind != Kind.Phone && Fact(a).Exists && Latest(a) is { } r && Catalog.Newer(r.Version, Fact(a).Version);
+
+    /// <summary>A phone app whose APK here is older than its newest release.</summary>
+    private bool ApkReleaseNewer(AppInfo a) =>
+        a.Kind == Kind.Phone && Fact(a).Exists && Latest(a) is { } r && Catalog.Newer(r.Version, Fact(a).Version);
+
+    /// <summary>Anything that brings the app up to date: a newer release, newer code in its project, an APK the phone lacks.</summary>
+    internal bool HasUpdate(AppInfo a) => ReleaseUpdate(a) || PcUpdate(a) || ApkReleaseNewer(a) || ApkOutOfDate(a) || PhoneBehind(a);
+
+    private int UpdatesReady() => _apps.Count(a => !Busy(a) && !Saved(a).Hidden && HasUpdate(a));
 
     private void Rebuild(bool top = false)
     {
@@ -337,8 +388,13 @@ internal sealed class MainWindow : Window
             _content.Children.Add(grid);
         }
         if (visible.Count == 0)
-            _content.Children.Add(new TextBlock { Text = $"No app matches \"{_search.Text}\".", Foreground = R("Muted"), FontSize = 14, Margin = new Thickness(2, 10, 0, 0) });
+            _content.Children.Add(new TextBlock { Text = _search.Text.Length > 0 ? $"No app matches \"{_search.Text}\"." : "Every app is hidden: Hidden apps (below) shows them.", Foreground = R("Muted"), FontSize = 14, Margin = new Thickness(2, 10, 0, 0) });
         if (changed) State.Save();
+
+        var hidden = _apps.Count(a => Saved(a).Hidden);
+        _hiddenButton.Content = _showHidden ? $"Hide the hidden apps ({hidden})" : $"Hidden apps ({hidden})";
+        _hiddenButton.Visibility = hidden > 0 || _showHidden ? Visibility.Visible : Visibility.Collapsed;
+        _details?.Refresh();
 
         var ready = UpdatesReady();
         _updateAll.Content = $"Update all ({ready})";
@@ -433,29 +489,17 @@ internal sealed class MainWindow : Window
         card.Children.Add(top);
 
         // buttons at the bottom
-        var buttons = new DockPanel { Margin = new Thickness(18, 0, 18, 18), LastChildFill = true };
-        var more = IconButton("", "More");
-        Named(more, $"More for {a.Name}");
-        more.Margin = new Thickness(8, 0, 0, 0);
-        more.Click += (_, _) =>
-        {
-            var menu = MoreMenu(a);
-            menu.PlacementTarget = more;
-            menu.Placement = PlacementMode.Bottom;
-            menu.IsOpen = true;
-        };
-        DockPanel.SetDock(more, Dock.Right);
-        buttons.Children.Add(more);
-
-        if (phoneApp) PhoneButtons(a, buttons, exists, busy, hasSource);
-        else PcButtons(a, buttons, exists, running, closing, busy, hasSource, pids);
+        var buttons = Actions(a);
+        buttons.Margin = new Thickness(18, 0, 18, 18);
         DockPanel.SetDock(buttons, Dock.Bottom);
         card.Children.Add(buttons);
 
         // icon, name, tagline, badges, description, dates, job
-        var body = new StackPanel { Margin = new Thickness(18, 16, 18, 16) };
+        var body = new StackPanel { Margin = new Thickness(18, 16, 18, 16), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = $"Details of {a.Name}" };
+        body.MouseLeftButtonUp += (_, _) => ShowDetails(a);
         var head = new DockPanel();
-        var icon = ShellIcon.Get(facts.IconFile, 96, facts.IconWritten);
+        BitmapSource? icon = ShellIcon.Get(facts.IconFile, 96, facts.IconWritten);
+        if (!File.Exists(facts.IconFile)) icon = Store.Icon(a.Repo) ?? Store.Icon(a.Repo?.Replace("-Android", "")) ?? icon;
         UIElement picture = icon is not null
             ? new Image { Source = icon, Width = 52, Height = 52 }
             : new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(12), Background = R("Card"),
@@ -482,11 +526,14 @@ internal sealed class MainWindow : Window
             if (PcUpdate(a)) badges.Children.Add(Badge(UpdateText(facts), R("Warn")));
             else if (fresh) badges.Children.Add(Badge("NEW BUILD", R("Warn")));
             if (facts.StartsWithWindows) badges.Children.Add(Badge("STARTS WITH WINDOWS", R("Muted")));
-            if (a.SelfUpdating && exists) badges.Children.Add(Badge("UPDATES ITSELF", R("Muted")));
+            if (ReleaseUpdate(a)) badges.Children.Add(Badge($"v{Latest(a)!.Version} RELEASED", R("Warn")));
         }
+        if (Saved(a).Pinned) badges.Children.Add(Badge("PINNED", R("Accent")));
+        if (Saved(a).Hidden) badges.Children.Add(Badge("HIDDEN", R("Muted")));
         if (badges.Children.Count > 0) body.Children.Add(badges);
 
-        var description = exists || hasSource ? a.Description : $"Not found at {a.Path}";
+        var release = Latest(a);
+        var description = exists || hasSource || release is not null ? a.Description : $"Not found at {a.Path}";
         body.Children.Add(new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 14, 0, 0), Foreground = exists ? R("Text") : R("Muted") });
         if (written is { } w)
         {
@@ -506,8 +553,46 @@ internal sealed class MainWindow : Window
             CornerRadius = new CornerRadius(12),
             Margin = new Thickness(Gap / 2, 0, Gap / 2, Gap),
             Child = card,
-            Opacity = exists || hasSource ? 1 : 0.65
+            Opacity = exists || hasSource || release is not null ? 1 : 0.65
         };
+    }
+
+    /// <summary>An app's buttons, on its card and in its details: the main ones (Open 0.1.0 / Update / Install …), Pin and ⋯.</summary>
+    internal DockPanel Actions(AppInfo a)
+    {
+        var facts = Fact(a);
+        var exists = facts.Exists;
+        _running.TryGetValue(a.Path, out var pids);
+        var running = pids is { Count: > 0 };
+        var closing = _closing.Contains(a.Id);
+        var busy = Busy(a);
+        var hasSource = a.Source is not null && (File.Exists(a.Source) || Directory.Exists(a.Source));
+
+        var buttons = new DockPanel { LastChildFill = true };
+        var more = IconButton("\uE712", "More");
+        Named(more, $"More for {a.Name}");
+        more.Margin = new Thickness(8, 0, 0, 0);
+        more.Click += (_, _) =>
+        {
+            var menu = MoreMenu(a);
+            menu.PlacementTarget = more;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        };
+        DockPanel.SetDock(more, Dock.Right);
+        buttons.Children.Add(more);
+
+        var pinned = Saved(a).Pinned;
+        var pin = IconButton(pinned ? "\uE841" : "\uE718", pinned ? $"Unpin {a.Name}" : $"Pin {a.Name} to top");
+        pin.Margin = new Thickness(8, 0, 0, 0);
+        if (pinned) ((TextBlock)pin.Content).Foreground = R("Accent");
+        pin.Click += (_, _) => TogglePin(a);
+        DockPanel.SetDock(pin, Dock.Right);
+        buttons.Children.Add(pin);
+
+        if (a.Kind == Kind.Phone) PhoneButtons(a, buttons, exists, busy, hasSource);
+        else PcButtons(a, buttons, exists, running, closing, busy, hasSource, pids);
+        return buttons;
     }
 
     private static string UpdateText(AppFacts f) =>
@@ -517,8 +602,10 @@ internal sealed class MainWindow : Window
     {
         if (!exists)
         {
-            var install = Primary(hasSource ? "Install" : "Not found", hasSource && !busy && !a.SelfUpdating, $"Install {a.Name}");
-            install.Click += async (_, _) => await Publish(a);
+            var release = Latest(a);
+            var can = (release is not null || hasSource || a.Repo is not null) && !busy;
+            var install = Primary(release is not null ? $"Install {release.Version}" : "Install", can, $"Install {a.Name}");
+            install.Click += async (_, _) => await Install(a);
             buttons.Children.Add(install);
             return;
         }
@@ -530,19 +617,20 @@ internal sealed class MainWindow : Window
             DockPanel.SetDock(close, Dock.Right);
             buttons.Children.Add(close);
         }
-        var update = PcUpdate(a);
+        var update = ReleaseUpdate(a) || PcUpdate(a);
         if (update)
         {
             var b = new Button { Content = "Update", Style = S("AccentButton"), Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(8, 0, 0, 0), IsEnabled = !busy };
             Named(b, $"Update {a.Name}");
-            b.Click += async (_, _) => await Publish(a);
+            b.ToolTip = ReleaseUpdate(a) ? $"Install {Latest(a)!.Version} from GitHub" : "Build it from its project's newer code";
+            b.Click += async (_, _) => await Update(a);
             DockPanel.SetDock(b, Dock.Right);
             buttons.Children.Add(b);
         }
-        var openText = running ? "Show" : "Open";
+        var openText = (running ? "Show" : "Open") + (Fact(a).Version is { } v ? "  " + v : "");
         var open = new Button { Content = openText, Padding = new Thickness(16, 8, 16, 8), IsEnabled = !closing && !busy };
         if (!running && !update) open.Style = S("AccentButton");
-        Named(open, $"{openText} {a.Name}");
+        Named(open, $"{(running ? "Show" : "Open")} {a.Name}");
         open.Click += (_, _) => Open(a);
         buttons.Children.Add(open);
     }
@@ -551,9 +639,20 @@ internal sealed class MainWindow : Window
     {
         var phone = Phone();
         var on = OnThePhone(a);
+        var release = Latest(a);
         // the one thing to do next, as the main button
         Button main;
-        if (!exists)
+        if (!exists && phone is not null && on is null && release is not null)
+        {
+            main = Primary("Install on phone", !busy, $"Download {a.Name} and install it on the phone");
+            main.Click += async (_, _) => await PhoneJob(a, build: false, install: true, download: release);
+        }
+        else if (!exists && release is not null)
+        {
+            main = Primary($"Download APK {release.Version}", !busy, $"Download the {a.Name} APK");
+            main.Click += async (_, _) => await PhoneJob(a, build: false, install: false, download: release);
+        }
+        else if (!exists)
         {
             main = Primary("Build APK", hasSource && !busy, $"Build the {a.Name} APK");
             main.Click += async (_, _) => await PhoneJob(a, build: true, install: false);
@@ -561,12 +660,22 @@ internal sealed class MainWindow : Window
         else if (phone is not null && on is null)
         {
             main = Primary("Install on phone", !busy, $"Install {a.Name} on the phone");
-            main.Click += async (_, _) => await PhoneJob(a, build: ApkOutOfDate(a), install: true);
+            main.Click += async (_, _) => await PhoneJob(a, build: !ApkReleaseNewer(a) && ApkOutOfDate(a), install: true, download: ApkReleaseNewer(a) ? release : null);
+        }
+        else if (phone is not null && on is not null && ApkReleaseNewer(a) && Catalog.Newer(release!.Version, on.Name))
+        {
+            main = Primary("Update phone", !busy, $"Download {a.Name} {release.Version} and install it on the phone");
+            main.Click += async (_, _) => await PhoneJob(a, build: false, install: true, download: release);
         }
         else if (phone is not null && (PhoneBehind(a) || (ApkOutOfDate(a) && PhoneBehindProject(a))))
         {
             main = Primary("Update phone", !busy, $"Update {a.Name} on the phone");
             main.Click += async (_, _) => await PhoneJob(a, build: ApkOutOfDate(a), install: true);
+        }
+        else if (ApkReleaseNewer(a))
+        {
+            main = Primary($"Download APK {release!.Version}", !busy, $"Download the {a.Name} APK");
+            main.Click += async (_, _) => await PhoneJob(a, build: false, install: false, download: release);
         }
         else if (ApkOutOfDate(a))
         {
@@ -584,7 +693,8 @@ internal sealed class MainWindow : Window
 
     private void PhoneBadges(AppInfo a, WrapPanel badges, AppFacts facts)
     {
-        if (!facts.Exists) badges.Children.Add(Badge("NO APK YET", R("Muted")));
+        if (!facts.Exists) badges.Children.Add(Badge(Latest(a) is { } r ? $"v{r.Version} ON GITHUB" : "NO APK YET", R("Muted")));
+        else if (ApkReleaseNewer(a)) badges.Children.Add(Badge($"v{Latest(a)!.Version} RELEASED", R("Warn")));
         else if (ApkOutOfDate(a)) badges.Children.Add(Badge(Catalog.Newer(facts.SourceVersion, facts.Version) ? $"NEWER CODE · v{facts.SourceVersion}" : "NEWER CODE", R("Warn")));
         if (Phone() is null) return;
         var on = OnThePhone(a);
@@ -628,37 +738,74 @@ internal sealed class MainWindow : Window
     private ContextMenu MoreMenu(AppInfo a)
     {
         var menu = new ContextMenu();
-        void Item(string header, bool enabled, Action click)
+        MenuItem Item(ItemsControl into, string header, bool enabled, Action click, bool danger = false)
         {
-            var item = new MenuItem { Header = header, IsEnabled = enabled };
-            item.Click += (_, _) => click();
-            menu.Items.Add(item);
+            // (a TextBlock of its own: the theme's TextBlock color would win over the item's)
+            var item = new MenuItem { Header = danger ? new TextBlock { Text = header, Foreground = R("Danger") } : header, IsEnabled = enabled };
+            item.Click += (_, e) => { e.Handled = true; click(); };
+            into.Items.Add(item);
+            return item;
         }
+        void Line(ItemsControl into) { if (into.Items.Count > 0 && into.Items[^1] is not Separator) into.Items.Add(new Separator()); }
+
         var facts = Fact(a);
         var busy = Busy(a);
         var hasSource = a.Source is not null && (File.Exists(a.Source) || Directory.Exists(a.Source));
-        if (a.Kind == Kind.Phone)
+        var releases = Releases(a);
+        var phoneApp = a.Kind == Kind.Phone;
+
+        // Choose version: every release that has the app's file
+        var choose = new MenuItem { Header = "Choose version", IsEnabled = releases.Count > 0 && !busy };
+        foreach (var r in releases)
+        {
+            var mine = facts.Exists && r.Version == facts.Version;
+            var label = (mine ? "✓  " : "      ") + r.Version + (r.Date is { } d ? "  ·  " + d.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture) : "")
+                        + (r == releases[0] ? "  (latest)" : "");
+            Item(choose, label, !mine, async () => await ChooseVersion(a, r));
+        }
+        menu.Items.Add(choose);
+        Item(menu, "Release notes", releases.Count > 0, () => ShowReleaseNotes(a));
+
+        if (phoneApp)
         {
             var phone = Phone();
             var on = OnThePhone(a);
-            Item(facts.Exists ? "Build the APK again" : "Build the APK", hasSource && !busy, async () => await PhoneJob(a, build: true, install: false));
-            Item(on is null ? "Install on the phone" : "Install on the phone again", phone is not null && facts.Exists && !busy, async () => await PhoneJob(a, build: false, install: true));
-            Item("Remove from the phone…", phone is not null && on is not null && !busy, async () => await RemoveFromPhone(a));
-            Item("Show the APK file", facts.Exists, () => Shell("explorer.exe", $"/select,\"{a.Path}\""));
+            Item(menu, on is null ? "Install on the phone" : "Install on the phone again", phone is not null && (facts.Exists || releases.Count > 0) && !busy,
+                async () => await PhoneJob(a, build: false, install: true, download: facts.Exists ? null : releases.FirstOrDefault()));
+            Item(menu, "Show in Explorer", facts.Exists, () => Shell("explorer.exe", $"/select,\"{a.Path}\""));
+            Item(menu, "Reinstall", releases.Count > 0 && !busy, async () => await PhoneJob(a, build: false, install: phone is not null && on is not null, download: releases[0]));
+            Item(menu, "Remove from the phone…", phone is not null && on is not null && !busy, async () => await RemoveFromPhone(a), danger: true);
         }
         else
         {
-            if (!a.SelfUpdating)
-            {
-                Item(facts.Exists ? (PcUpdate(a) ? "Update from its project" : "Build again from its project") : "Install from its project",
-                    hasSource && !busy, async () => await Publish(a));
-                Item("Uninstall…", facts.Exists && !busy, async () => await Uninstall(a));
-            }
-            Item("Open its folder", facts.Exists, () => Shell("explorer.exe", $"/select,\"{a.Path}\""));
-            if (a.DataDir is { } data) Item("Open its data folder", Directory.Exists(data), () => Shell(data));
+            Item(menu, "Open", facts.Exists && !busy, () => Open(a));
+            Item(menu, "Launch options…", facts.Exists, () => LaunchOptions(a));
+            Item(menu, "Show in Explorer", facts.Exists, () => Shell("explorer.exe", $"/select,\"{a.Path}\""));
+            Item(menu, "Add desktop shortcut", facts.Exists, () => DesktopShortcut(a));
+            Item(menu, "Reinstall", facts.Exists && !busy && (releases.Count > 0 || hasSource), async () => await Reinstall(a));
+            if (!a.SelfUpdating) Item(menu, "Uninstall…", facts.Exists && !busy, async () => await Uninstall(a), danger: true);
         }
-        if (a.Project is { } project) Item("Open the project folder", Directory.Exists(project), () => Shell(project));
-        if (_jobs.TryGetValue(a.Id, out var job)) Item("Show the last log", true, () => new LogWindow(this, job).Show());
+
+        Line(menu);
+        if (a.Repo is { } repo)
+        {
+            Item(menu, "GitHub repository", true, () => Shell(Store.RepoUrl(repo)));
+            Item(menu, "All releases", true, () => Shell(Store.ReleasesUrl(repo)));
+            Line(menu);
+        }
+        Item(menu, Saved(a).Pinned ? "Unpin" : "Pin to top", true, () => TogglePin(a));
+        Item(menu, Saved(a).Hidden ? "Show app" : "Hide app", true, () => ToggleHidden(a));
+
+        // what comes from the project on this PC (building it, its folders, the last job's log)
+        var project = new MenuItem { Header = "Project" };
+        if (phoneApp) Item(project, facts.Exists ? "Build the APK again" : "Build the APK", hasSource && !busy, async () => await PhoneJob(a, build: true, install: false));
+        else if (!a.SelfUpdating)
+            Item(project, facts.Exists ? (PcUpdate(a) ? "Update from its project" : "Build again from its project") : "Install from its project",
+                hasSource && !busy, async () => await Publish(a));
+        if (a.DataDir is { } data) Item(project, "Open its data folder", Directory.Exists(data), () => Shell(data));
+        if (a.Project is { } folder && Directory.Exists(folder)) Item(project, "Open the project folder", true, () => Shell(folder));
+        if (_jobs.TryGetValue(a.Id, out var job)) Item(project, "Show the last log", true, () => new LogWindow(this, job).Show());
+        if (project.Items.Count > 0) { Line(menu); menu.Items.Add(project); }
         return menu;
     }
 
@@ -702,7 +849,8 @@ internal sealed class MainWindow : Window
         try
         {
             _running.TryGetValue(a.Path, out var pids);
-            Procs.Open(a, pids);
+            var extra = Saved(a).LaunchArgs is { Length: > 0 } more ? more : null;
+            Procs.Open(extra is null ? a : a with { OpenArgs = string.Join(" ", new[] { a.OpenArgs, extra }.Where(x => !string.IsNullOrWhiteSpace(x))) }, pids);
             var s = State.For(a.Id);
             s.LastOpened = DateTime.UtcNow;
             if (Catalog.Written(a) is { } w) s.SeenWrite = w;
@@ -794,7 +942,7 @@ internal sealed class MainWindow : Window
         Rebuild();
     }
 
-    private async Task PhoneJob(AppInfo a, bool build, bool install)
+    private async Task PhoneJob(AppInfo a, bool build, bool install, Release? download = null)
     {
         var serial = Phone()?.Serial;
         if (install && serial is null)
@@ -802,10 +950,12 @@ internal sealed class MainWindow : Window
             Ask.Show(this, "No phone connected", "Plug the phone in with USB debugging on, unlock it, then try again.", ["OK"]);
             return;
         }
-        var what = build && install ? "Building and installing" : build ? "Building the APK" : "Installing on the phone";
+        var what = download is not null ? (install ? "Downloading and installing" : "Downloading the APK")
+            : build && install ? "Building and installing" : build ? "Building the APK" : "Installing on the phone";
         await Start(a, what, async j =>
         {
-            if (build) await Work.BuildApk(j);
+            if (download is not null) await Work.DownloadApk(j, download);
+            else if (build) await Work.BuildApk(j);
             if (install) await Work.InstallOnPhone(j, serial!);
         });
     }
@@ -819,43 +969,214 @@ internal sealed class MainWindow : Window
         await Start(a, "Removing from the phone", j => Work.RemoveFromPhone(j, serial));
     }
 
-    /// <summary>Everything that's ready: PC apps with newer code, APKs behind their project, phone apps behind their APK.
-    /// One after the other; apps that run are closed and started again.</summary>
+    /// <summary>Everything that's ready: PC apps with a newer release (or newer code in their project), APKs behind their release
+    /// or project, phone apps behind their APK. One after the other; apps that run are closed and started again.</summary>
     private async Task UpdateAll()
     {
-        var pc = _apps.Where(a => !Busy(a) && PcUpdate(a)).ToList();
-        var phone = _apps.Where(a => !Busy(a) && (ApkOutOfDate(a) || PhoneBehind(a))).ToList();   // (an APK is built even when the phone needs nothing)
-        if (pc.Count + phone.Count == 0) return;
-        var list = string.Join(", ", pc.Concat(phone).Select(a => a.Name));
+        var ready = _apps.Where(a => !Busy(a) && !Saved(a).Hidden && HasUpdate(a)).ToList();
+        if (ready.Count == 0) return;
         var (answer, _) = Ask.Show(this, "Update all?",
-            $"{list}.\n\nRunning apps are closed for their update and started again. Phone apps are installed only where the phone already has them.",
+            $"{string.Join(", ", ready.Select(a => a.Name))}.\n\nRunning apps are closed for their update and started again. Phone apps are installed only where the phone already has them.",
             ["Update all", "Cancel"]);
         if (answer != "Update all") return;
 
         var jobs = new List<Task>();
-        foreach (var a in pc)
-        {
-            if (!MayStop(a, "the update", out var mayEnd)) continue;
-            jobs.Add(Start(a, "Updating", j => Work.Publish(j, mayEnd)));
-        }
         var serial = Phone()?.Serial;
-        foreach (var a in phone)
+        foreach (var a in ready)
         {
-            var build = ApkOutOfDate(a);
-            var install = serial is not null && OnThePhone(a) is not null && (PhoneBehind(a) || PhoneBehindProject(a));
-            if (!build && !install) continue;
-            jobs.Add(Start(a, build && install ? "Building and installing" : build ? "Building the APK" : "Installing on the phone", async j =>
+            if (a.Kind != Kind.Phone)
             {
-                if (build) await Work.BuildApk(j);
+                if (!MayStop(a, "the update", out var mayEnd)) continue;
+                if (ReleaseUpdate(a) && Latest(a) is { } r) jobs.Add(Start(a, "Updating", j => Work.InstallRelease(j, r, a.Path, mayEnd)));
+                else jobs.Add(Start(a, "Updating", j => Work.Publish(j, mayEnd)));
+                continue;
+            }
+            var on = OnThePhone(a);
+            var download = ApkReleaseNewer(a) ? Latest(a) : null;
+            var build = download is null && ApkOutOfDate(a);
+            var install = serial is not null && on is not null &&
+                          (download is not null ? Catalog.Newer(download.Version, on.Name) : PhoneBehind(a) || PhoneBehindProject(a));
+            if (download is null && !build && !install) continue;
+            jobs.Add(Start(a, download is not null ? "Downloading the APK" : build ? "Building the APK" : "Installing on the phone", async j =>
+            {
+                if (download is not null) await Work.DownloadApk(j, download);
+                else if (build) await Work.BuildApk(j);
                 if (install) await Work.InstallOnPhone(j, serial!);
             }));
         }
         await Task.WhenAll(jobs);
-        foreach (var a in pc)
-            if (_jobs.TryGetValue(a.Id, out var j) && j.Error is null && Catalog.Written(a) is { } w) State.For(a.Id).SeenWrite = w;
+        foreach (var a in ready)
+            if (a.Kind != Kind.Phone && _jobs.TryGetValue(a.Id, out var j) && j.Error is null && Catalog.Written(a) is { } w) State.For(a.Id).SeenWrite = w;
         State.Save();
         Rebuild();
     }
+
+    // ---------- installing from GitHub ----------
+
+    /// <summary>Install: the latest GitHub release into the folder picked in the install dialog (built from its project when
+    /// it has no release yet and the project is on this PC).</summary>
+    private async Task Install(AppInfo a)
+    {
+        var info = await Store.EnsureAsync(a.Repo);
+        var release = Latest(a);
+        if (release is null)
+        {
+            if (a.Source is not null && File.Exists(a.Source)) { await Publish(a); return; }
+            Ask.Show(this, $"{a.Name} can't be installed yet",
+                info is null ? "GitHub couldn't be reached. Check the internet connection, then try again."
+                    : $"{a.Name} has no release with {a.AssetName} on GitHub yet.", ["OK"]);
+            return;
+        }
+        await InstallInto(a, release);
+    }
+
+    /// <summary>A first install of the given release: asks for the folder, downloads it there, remembers where it went.</summary>
+    private async Task InstallInto(AppInfo a, Release release)
+    {
+        var root = InstallFolder.Show(this, a.Name, State.Current.InstallRoot ?? Catalog.AppsRoot, Catalog.AppsRoot);
+        if (root is null) return;
+        var target = Catalog.InstallTarget(a, root);
+        var job = await Start(a, "Installing", j => Work.InstallRelease(j, release, target, mayEnd: false));
+        if (job.Error is not null) return;
+
+        State.Current.InstallRoot = string.Equals(root.TrimEnd('\\'), Catalog.AppsRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ? null : root;
+        var s = State.For(a.Id);
+        s.InstallPath = string.Equals(target, a.Path, StringComparison.OrdinalIgnoreCase) ? null : target;
+        if (Catalog.Written(target) is { } w) s.SeenWrite = w;
+        State.Save();
+        _apps = Catalog.Load();
+        await CheckAsync(force: true);
+    }
+
+    /// <summary>Update: the newer release when there is one, else a build from its project's newer code.</summary>
+    private async Task Update(AppInfo a)
+    {
+        if (ReleaseUpdate(a) && Latest(a) is { } r) await FromRelease(a, r, "Updating");
+        else await Publish(a);
+    }
+
+    /// <summary>Downloads the given release over the installed app (closing it first, starting it again after).</summary>
+    private async Task FromRelease(AppInfo a, Release r, string what)
+    {
+        if (!MayStop(a, "the update", out var mayEnd)) return;
+        var job = await Start(a, what, j => Work.InstallRelease(j, r, a.Path, mayEnd));
+        if (job.Error is null && Catalog.Written(a) is { } w)
+        {
+            State.For(a.Id).SeenWrite = w;
+            State.Save();
+            Rebuild();
+        }
+    }
+
+    private async Task Reinstall(AppInfo a)
+    {
+        var release = Latest(a);
+        var (answer, _) = Ask.Show(this, $"Reinstall {a.Name}?",
+            release is not null
+                ? $"{Brand.Name} downloads {a.Name} {release.Version} from GitHub again and puts it in place of the one in {Path.GetDirectoryName(a.Path)}. Its settings and data stay."
+                : $"{Brand.Name} builds {a.Name} again from its project. Its settings and data stay.",
+            ["Reinstall", "Cancel"]);
+        if (answer != "Reinstall") return;
+        if (release is not null) await FromRelease(a, release, "Reinstalling");
+        else await Publish(a);
+    }
+
+    private async Task ChooseVersion(AppInfo a, Release r)
+    {
+        var latest = Latest(a);
+        var older = latest is not null && r != latest;
+        if (a.Kind == Kind.Phone)
+        {
+            var phone = Phone() is not null && OnThePhone(a) is not null;
+            var (ok, _) = Ask.Show(this, $"{a.Name} {r.Version}?",
+                $"{Brand.Name} downloads the {r.Version} APK" + (phone ? " and installs it on the phone." : ".") +
+                (older && phone ? " Android doesn't put an older version over a newer one: remove the app from the phone first if it has a newer one." : ""),
+                [$"Get {r.Version}", "Cancel"]);
+            if (ok == $"Get {r.Version}") await PhoneJob(a, build: false, install: phone, download: r);
+            return;
+        }
+        var installed = Fact(a).Exists;
+        var (answer, _) = Ask.Show(this, $"{a.Name} {r.Version}?",
+            (installed ? $"{Brand.Name} puts {a.Name} {r.Version} in place of {Fact(a).Version ?? "the installed one"}. Its settings and data stay."
+                       : $"{Brand.Name} installs {a.Name} {r.Version}.") +
+            (older ? $"\n\n{a.Name} installs the latest release by itself when it starts, unless its Settings › Updates is turned off." : ""),
+            [$"Install {r.Version}", "Cancel"]);
+        if (answer != $"Install {r.Version}") return;
+        if (installed) await FromRelease(a, r, "Installing " + r.Version);
+        else await InstallInto(a, r);
+    }
+
+    // ---------- the rest of the ⋯ menu ----------
+
+    internal void ShowReleaseNotes(AppInfo a)
+    {
+        var releases = Releases(a);
+        var version = Fact(a).Version;
+        if ((releases.FirstOrDefault(r => r.Version == version) ?? releases.FirstOrDefault()) is not { } r) return;
+        new ReleaseNotesWindow(this, Updater.AppPalette(), a.Name, r.Version, r.Date, r.Notes,
+            $"https://github.com/{Store.Owner}/{a.Repo}/issues/new/choose", showDontShowAgain: false).ShowDialog();
+    }
+
+    internal void TogglePin(AppInfo a)
+    {
+        var s = State.For(a.Id);
+        s.Pinned = !s.Pinned;
+        State.Save();
+        Rebuild();
+    }
+
+    private void ToggleHidden(AppInfo a)
+    {
+        var s = State.For(a.Id);
+        s.Hidden = !s.Hidden;
+        State.Save();
+        Rebuild();
+    }
+
+    private void LaunchOptions(AppInfo a)
+    {
+        var s = State.For(a.Id);
+        if (Ask.Text(this, $"{a.Name}: launch options", "Extra command-line arguments, used whenever AppDeck opens it (and in its desktop shortcut). Leave empty for none.",
+                s.LaunchArgs ?? "") is not { } args) return;
+        s.LaunchArgs = args.Trim().Length > 0 ? args.Trim() : null;
+        State.Save();
+    }
+
+    private void DesktopShortcut(AppInfo a)
+    {
+        try
+        {
+            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), a.Name + ".lnk");
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+            dynamic link = shell.CreateShortcut(file);
+            link.TargetPath = a.Path;
+            link.WorkingDirectory = Path.GetDirectoryName(a.Path) ?? "";
+            link.Arguments = string.Join(" ", new[] { a.OpenArgs, Saved(a).LaunchArgs }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            link.IconLocation = a.Path + ",0";
+            link.Save();
+            Ask.Show(this, "Desktop shortcut added", $"\"{a.Name}\" is on the desktop.", ["OK"]);
+        }
+        catch (Exception e)
+        {
+            Log.Write(e, "Shortcut " + a.Name);
+            Ask.Show(this, "The shortcut wasn't made", e.Message, ["OK"]);
+        }
+    }
+
+    internal void ShowDetails(AppInfo a)
+    {
+        if (_details is { IsLoaded: true })
+        {
+            _details.ShowApp(a);
+            _details.Activate();
+            return;
+        }
+        _details = new DetailsWindow(this, a);
+        _details.Closed += (_, _) => _details = null;
+        _details.Show();
+    }
+
+    internal void OpenUrl(string url) => Shell(url);
 
     private void Shell(string file, string args = "")
     {
