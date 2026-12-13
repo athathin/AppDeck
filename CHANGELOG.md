@@ -3,6 +3,15 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › Updates).
 
+## 0.2.3 (13 Dec 2026)
+
+New:
+- The bar at the bottom also says how many mobile apps there are, next to the PC apps.
+
+Bug fixes:
+- Pin and ⋯ (more) work while an app is downloading: the card no longer redraws under the mouse at every step.
+- The ⋯ menu opens right under its button instead of somewhere off to the side.
+
 ## 0.2.2 (13 Dec 2026)
 
 Bug fixes:
