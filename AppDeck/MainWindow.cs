@@ -368,8 +368,32 @@ internal sealed class MainWindow : Window
 
     private int UpdatesReady() => _apps.Count(a => !Busy(a) && !Saved(a).Hidden && HasUpdate(a));
 
+    /// <summary>The step line on each busy app's card, updated in place while its job moves on.</summary>
+    private readonly Dictionary<string, TextBlock> _jobText = [];
+    /// <summary>A ⋯ menu is open: redraws wait for it to close (a redraw would take its button away).</summary>
+    private bool _menuOpen;
+    private bool _rebuildWaiting;
+
+    /// <summary>A job moved on: a new step only changes its line on the card; starting and ending redraw everything.</summary>
+    private void JobChanged(Job job)
+    {
+        if (!job.Done && _jobText.TryGetValue(job.App.Id, out var line) && line.IsLoaded)
+        {
+            line.Text = job.Step;
+            return;
+        }
+        Rebuild();
+    }
+
     private void Rebuild(bool top = false)
     {
+        if (_menuOpen)
+        {
+            _rebuildWaiting = true;
+            return;
+        }
+        _rebuildWaiting = false;
+        _jobText.Clear();
         var offset = top ? 0 : _scroll.VerticalOffset;
         _columns = Columns();
         _content.Children.Clear();
@@ -576,7 +600,19 @@ internal sealed class MainWindow : Window
         {
             var menu = MoreMenu(a);
             menu.PlacementTarget = more;
-            menu.Placement = PlacementMode.Bottom;
+            // under the button, its right edge lined up with the button's (it opens towards the card, not off its side)
+            menu.Placement = PlacementMode.Custom;
+            menu.CustomPopupPlacementCallback = (popup, target, _) =>
+            [
+                new CustomPopupPlacement(new Point(target.Width - popup.Width, target.Height + 4), PopupPrimaryAxis.Horizontal),
+                new CustomPopupPlacement(new Point(target.Width - popup.Width, -popup.Height - 4), PopupPrimaryAxis.Horizontal),
+            ];
+            menu.Opened += (_, _) => _menuOpen = true;
+            menu.Closed += (_, _) =>
+            {
+                _menuOpen = false;
+                if (_rebuildWaiting) Dispatcher.BeginInvoke(() => Rebuild());
+            };
             menu.IsOpen = true;
         };
         DockPanel.SetDock(more, Dock.Right);
@@ -727,11 +763,13 @@ internal sealed class MainWindow : Window
         var text = !job.Done ? job.Step
             : job.Error is { } e ? e
             : $"{job.What}: done {Ago(job.Started.ToUniversalTime())}";
-        row.Children.Add(new TextBlock
+        var line = new TextBlock
         {
             Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 12,
             Foreground = !job.Done ? R("Accent") : job.Error is not null ? R("Danger") : R("Good")
-        });
+        };
+        if (!job.Done) _jobText[job.App.Id] = line;
+        row.Children.Add(line);
         return row;
     }
 
@@ -905,7 +943,7 @@ internal sealed class MainWindow : Window
     {
         var job = new Job(a, what);
         _jobs[a.Id] = job;
-        job.Changed += () => Dispatcher.BeginInvoke(() => Rebuild());
+        job.Changed += () => Dispatcher.BeginInvoke(() => JobChanged(job));
         Rebuild();
         await Work.Run(job, steps);
         await CheckAsync(force: true);
