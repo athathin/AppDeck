@@ -3,6 +3,14 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › Updates).
 
+## 0.2.2 (13 Dec 2026)
+
+Bug fixes:
+- Install, Update and Reinstall no longer fail with "GitHub answered 404 Not Found": AppDeck checks GitHub for the latest
+  release right before downloading, so it never asks for an older release's file (each new release removes those). If a
+  file is still missing, it downloads the latest release's file instead.
+- Choose version says plainly when an older version can't be downloaded any more.
+
 ## 0.2.1 (13 Dec 2026)
 
 Bug fixes:

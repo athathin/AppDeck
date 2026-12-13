@@ -123,6 +123,18 @@ internal static class Store
         return Get(repo);
     }
 
+    /// <summary>Reads the repo's releases again right now (before a download: a saved list can name files GitHub no longer has,
+    /// since each new release removes the files of the older ones). False when GitHub couldn't be read.</summary>
+    public static async Task<bool> FreshAsync(string? repo)
+    {
+        if (repo is null || DateTime.UtcNow < _pausedUntil) return false;
+        try { await ReadAsync(repo, Get(repo)); return DateTime.UtcNow >= _pausedUntil; }
+        catch (Exception e) { Log.Write(e, "Store read " + repo); return false; }
+    }
+
+    /// <summary>The address of the file in the repo's latest release (GitHub sends it there, whatever the version).</summary>
+    public static string LatestUrl(string repo, string assetName) => $"https://github.com/{Owner}/{repo}/releases/latest/download/{assetName}";
+
     private static async Task<bool> ReadAsync(string repo, StoreInfo? known)
     {
         var info = new StoreInfo
@@ -346,11 +358,15 @@ internal static class Store
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         var temp = target + ".download";
+        long expected = asset.Size;
         try
         {
             using (var response = await Http.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead))
             {
+                if (response.StatusCode == HttpStatusCode.NotFound) throw new FileGone(asset.Name);
                 if (!response.IsSuccessStatusCode) throw new WorkFailed($"GitHub answered {(int)response.StatusCode} {response.ReasonPhrase} for {asset.Name}.");
+                // Size 0 = not known (the latest release's address): GitHub's own length is checked then
+                expected = asset.Size > 0 ? asset.Size : response.Content.Headers.ContentLength ?? 0;
                 await using var source = await response.Content.ReadAsStreamAsync();
                 await using var file = File.Create(temp);
                 var buffer = new byte[256 * 1024];
@@ -361,14 +377,14 @@ internal static class Store
                 {
                     await file.WriteAsync(buffer.AsMemory(0, read));
                     done += read;
-                    if (asset.Size > 0 && DateTime.UtcNow - last > TimeSpan.FromMilliseconds(250))
+                    if (expected > 0 && DateTime.UtcNow - last > TimeSpan.FromMilliseconds(250))
                     {
                         last = DateTime.UtcNow;
-                        progress((double)done / asset.Size);
+                        progress((double)done / expected);
                     }
                 }
             }
-            if (new FileInfo(temp).Length != asset.Size) throw new WorkFailed("The download is incomplete: try again.");
+            if (expected > 0 && new FileInfo(temp).Length != expected) throw new WorkFailed("The download is incomplete: try again.");
             if (asset.Sha256 is { } sha)
             {
                 await using var check = File.OpenRead(temp);
@@ -386,3 +402,6 @@ internal static class Store
     public static string Size(long bytes) =>
         bytes >= 1024 * 1024 ? $"{bytes / 1024d / 1024d:0.#} MB" : bytes >= 1024 ? $"{bytes / 1024d:0} KB" : $"{bytes} bytes";
 }
+
+/// <summary>GitHub has no such file (404): the release's files were removed when a newer release came out.</summary>
+internal sealed class FileGone(string name) : Exception($"GitHub has no {name} in that release any more.");

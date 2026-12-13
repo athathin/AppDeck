@@ -121,15 +121,11 @@ internal static class Work
     public static async Task InstallRelease(Job job, Release release, string target, bool mayEnd)
     {
         var a = job.App;
-        var asset = release.Assets.FirstOrDefault(x => x.Name.Equals(a.AssetName, StringComparison.OrdinalIgnoreCase))
-                    ?? throw new WorkFailed($"Release {release.Tag} has no {a.AssetName}.");
+        var (r, asset, latest) = await WhatToGet(job, release);
         var firstInstall = !File.Exists(target);
         var wasRunning = !firstInstall && await Stop(job, mayEnd);
-        job.Say($"Downloading {a.Name} {release.Version} ({Store.Size(asset.Size)})…");
-        job.Line($"From {asset.Url}");
         job.Line($"To {target}");
-        await Store.Download(asset, target, p => job.Say($"Downloading {a.Name} {release.Version}… {p:0%}"));
-        job.Line(asset.Sha256 is null ? "Size checked." : "Size and SHA-256 checked.");
+        await Get(job, r, asset, latest, target, $"{a.Name} {r.Version}");
         var started = a with { Path = target };
         if (wasRunning) TryStart(job, started, tray: true);
         else if (firstInstall) TryStart(job, started, tray: false);
@@ -139,12 +135,51 @@ internal static class Work
     public static async Task DownloadApk(Job job, Release release)
     {
         var a = job.App;
+        var (r, asset, latest) = await WhatToGet(job, release);
+        await Get(job, r, asset, latest, a.Path, $"the {a.Name} APK {r.Version}");
+        job.Line($"Saved as {a.Path}");
+    }
+
+    /// <summary>The release file to download, from GitHub's list as it is now: AppDeck's saved list can be old, and each new
+    /// release removes the files of the ones before it. Asked for the latest release → the latest one now (which may be newer);
+    /// asked for an older one (Choose version) → that one, if GitHub still has its file. <c>Latest</c> says the latest was asked for.</summary>
+    private static async Task<(Release Release, Asset Asset, bool Latest)> WhatToGet(Job job, Release wanted)
+    {
+        var a = job.App;
+        var latest = MainWindow.Latest(a) is not { } known || known.Tag == wanted.Tag;
+        job.Say("Checking the release on GitHub…");
+        if (!await Store.FreshAsync(a.Repo)) job.Line("GitHub's list of releases couldn't be read now: going by the saved one.");
+        var release = latest
+            ? MainWindow.Latest(a) ?? wanted
+            : MainWindow.Releases(a).FirstOrDefault(r => r.Tag == wanted.Tag)
+              ?? throw new WorkFailed($"{a.Name} {wanted.Version} can't be downloaded any more: GitHub keeps the files of the latest release only.");
         var asset = release.Assets.FirstOrDefault(x => x.Name.Equals(a.AssetName, StringComparison.OrdinalIgnoreCase))
                     ?? throw new WorkFailed($"Release {release.Tag} has no {a.AssetName}.");
-        job.Say($"Downloading the {a.Name} APK {release.Version}…");
+        return (release, asset, latest);
+    }
+
+    /// <summary>Downloads the file; when GitHub no longer has it and the latest release was asked for, the file of the
+    /// latest release (whatever its version) instead.</summary>
+    private static async Task Get(Job job, Release release, Asset asset, bool latest, string target, string what)
+    {
+        job.Say($"Downloading {what} ({Store.Size(asset.Size)})…");
         job.Line($"From {asset.Url}");
-        await Store.Download(asset, a.Path, p => job.Say($"Downloading the {a.Name} APK {release.Version}… {p:0%}"));
-        job.Line($"Saved as {a.Path}");
+        try
+        {
+            await Store.Download(asset, target, p => job.Say($"Downloading {what}… {p:0%}"));
+            job.Line(asset.Sha256 is null ? "Size checked." : "Size and SHA-256 checked.");
+        }
+        catch (FileGone) when (latest && job.App.Repo is { } repo)
+        {
+            var url = Store.LatestUrl(repo, asset.Name);
+            job.Line($"GitHub no longer has {release.Tag}'s file: downloading the latest release's instead.");
+            job.Say("Downloading the latest release…");
+            job.Line($"From {url}");
+            try { await Store.Download(asset with { Url = url, Size = 0, Sha256 = null }, target, p => job.Say($"Downloading the latest release… {p:0%}")); }
+            catch (FileGone) { throw new WorkFailed($"GitHub has no {asset.Name} in the latest release."); }
+            job.Line("Size checked.");
+        }
+        catch (FileGone e) { throw new WorkFailed(e.Message); }
     }
 
     /// <summary>Stops the app if it runs and waits until no copy of it is left. Returns whether it was running.</summary>
