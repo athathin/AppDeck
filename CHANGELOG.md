@@ -3,6 +3,12 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › Updates).
 
+## 0.2.1 (13 Dec 2026)
+
+Bug fixes:
+- The release notes window shows its ✕ (close) button properly again: it was cut down to a "›".
+- App details: ‹ › change the whole page, not just its title.
+
 ## 0.2.0 (13 Dec 2026)
 
 New:
