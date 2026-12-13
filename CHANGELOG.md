@@ -1,7 +1,17 @@
 # Changelog
 
 What changed in each version of AppDeck. The newest version is always on the
-[releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › Updates).
+[releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
+
+## 0.3.0 (13 Dec 2026)
+
+New:
+- A light theme. Settings › Appearance picks Dark, Light or Follow Windows; the new look comes with the next start
+  (Restart now does it at once). The title bar and the tray menu follow it too.
+- Settings are a window of their own, laid out like GameDeck's: Appearance, System (updates and release notes) and
+  Support (Donate with PayPal, the GitHub page, Report a problem), the same in every Deck app.
+- The other Deck apps' Uninstall (in their Settings › System) comes to AppDeck: it opens its own Uninstall for that app,
+  so its list stays right.
 
 ## 0.2.4 (13 Dec 2026)
 
