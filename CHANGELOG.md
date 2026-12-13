@@ -3,6 +3,15 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.1 (13 Dec 2026)
+
+Fixed:
+- A pinned app's pin button shows the whole pin (in the accent color); it showed only the pin's head, which looked
+  broken in the light theme.
+
+Changed:
+- The bottom bar: Settings on the left, the app counts and AppDeck's version on the right.
+
 ## 0.3.0 (13 Dec 2026)
 
 New:
