@@ -210,7 +210,24 @@ internal static class Work
         while (DateTime.UtcNow < until && RunningIds(a).Count > 0) await Task.Delay(300);
         if (RunningIds(a).Count > 0) throw new WorkFailed($"{a.Name} is still running: close it, then try again.");
         await Task.Delay(500);   // the exe's file handle goes a moment after the process
+        // something else can hold the file a little longer (a virus scan of the new exe, the app's own updater swapping
+        // files): a build or download then fails with "Unable to access file", so wait until it can be written
+        var free = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < free && !CanWrite(a.Path)) await Task.Delay(500);
+        if (!CanWrite(a.Path)) job.Line($"{Path.GetFileName(a.Path)} is still in use by something else: trying anyway.");
         return true;
+    }
+
+    /// <summary>Nothing has the file open (true when it isn't there, or only Windows' permissions are in the way).</summary>
+    private static bool CanWrite(string path)
+    {
+        try
+        {
+            using var f = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (IOException) when (File.Exists(path)) { return false; }
+        catch { return true; }
     }
 
     public static List<int> RunningIds(AppInfo a) =>

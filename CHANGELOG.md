@@ -3,6 +3,16 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › Updates).
 
+## 0.2.4 (13 Dec 2026)
+
+Bug fixes:
+- Updates and release notes work even when GitHub's limit is reached. GitHub answers the Deck apps' questions only 60
+  times an hour per PC, for all of them together; after that AppDeck said "GitHub couldn't be reached" and the release notes
+  couldn't be read. It now reads the newest version from GitHub's release page and the notes from the changelog, which
+  have no such limit.
+- Building or reinstalling an app no longer fails with "Unable to access file during bundling": AppDeck waits until
+  nothing else holds the app's file (a virus scan of the new file, the app's own updater) before building over it.
+
 ## 0.2.3 (13 Dec 2026)
 
 New:
