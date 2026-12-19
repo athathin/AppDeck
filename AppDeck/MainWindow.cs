@@ -95,6 +95,8 @@ internal sealed class MainWindow : Window
         Activated += async (_, _) => await CheckAsync();
         PreviewKeyDown += OnKey;
         Closing += OnClosing;
+        // a theme switch: the cards are made again, so the colours picked in code follow
+        DeckUpdates.Theme.Changed += () => { if (IsLoaded) Rebuild(); };
 
         Loaded += async (_, _) =>
         {
@@ -400,12 +402,18 @@ internal sealed class MainWindow : Window
         _content.Children.Clear();
         var changed = false;
         var visible = Visible().ToList();
-        foreach (var (section, title) in new[] { (Section.Apps, "PC apps"), (Section.Phone, "Phone apps") })
+        // pinned apps (PC and phone) in a section of their own above the rest
+        var groups = new (string Title, List<AppInfo> Items, bool Phone)[]
         {
-            var items = visible.Where(a => a.Section == section).ToList();
+            ("Pinned", visible.Where(a => Saved(a).Pinned).ToList(), false),
+            ("PC apps", visible.Where(a => !Saved(a).Pinned && a.Section == Section.Apps).ToList(), false),
+            ("Phone apps", visible.Where(a => !Saved(a).Pinned && a.Section == Section.Phone).ToList(), true)
+        };
+        foreach (var (title, items, phoneSection) in groups)
+        {
             if (items.Count == 0) continue;
             var margin = new Thickness(2, _content.Children.Count == 0 ? 0 : 22, 0, 10);
-            _content.Children.Add(section == Section.Phone ? PhoneHeader(margin) : Label(title.ToUpperInvariant(), margin));
+            _content.Children.Add(phoneSection ? PhoneHeader(margin) : Label(title.ToUpperInvariant(), margin));
             var grid = new UniformGrid { Columns = _columns, Margin = new Thickness(-Gap / 2, 0, -Gap / 2, 0) };
             foreach (var a in items) grid.Children.Add(Card(a, ref changed));
             // fill the last row so cards keep their width
@@ -554,7 +562,6 @@ internal sealed class MainWindow : Window
             if (facts.StartsWithWindows) badges.Children.Add(Badge("STARTS WITH WINDOWS", R("Muted")));
             if (ReleaseUpdate(a)) badges.Children.Add(Badge($"v{Latest(a)!.Version} RELEASED", R("Warn")));
         }
-        if (Saved(a).Pinned) badges.Children.Add(Badge("PINNED", R("Accent")));
         if (Saved(a).Hidden) badges.Children.Add(Badge("HIDDEN", R("Muted")));
         if (badges.Children.Count > 0) body.Children.Add(badges);
 

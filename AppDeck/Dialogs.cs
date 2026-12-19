@@ -33,7 +33,8 @@ internal sealed class Ask : Window
         body.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = R("Muted") });
         if (tick is not null)
         {
-            _tick = new CheckBox { Content = tick, Margin = new Thickness(0, 16, 0, 0) };
+            // (wrapped: a long line, like a data folder's path, was cut off at the window's edge)
+            _tick = new CheckBox { Content = new TextBlock { Text = tick, TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 16, 0, 0) };
             body.Children.Add(_tick);
         }
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 22, 0, 0) };
