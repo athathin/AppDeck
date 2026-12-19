@@ -10,7 +10,7 @@
 		<UseWPF>true</UseWPF>
 		<ApplicationIcon>Assets\icon.ico</ApplicationIcon>
 		<StartupObject>AppDeck.Program</StartupObject>
-		<Version>0.3.1</Version>
+		<Version>0.3.2</Version>
 		<PublishSingleFile>true</PublishSingleFile>
 		<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
 		<DebugType Condition="'$(Configuration)'=='Release'">none</DebugType>

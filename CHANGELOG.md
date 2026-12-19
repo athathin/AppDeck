@@ -3,6 +3,19 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.2 (19 Dec 2026)
+
+New:
+- Pinned apps get a section of their own, "Pinned", above the PC apps and the phone apps.
+
+Changed:
+- A new theme shows at once, no restart needed: the window, the cards and the title bar change as soon as you pick it,
+  and Follow Windows follows Windows as it changes.
+
+Fixed:
+- In the uninstall question, the line about also moving an app's settings and data to the Recycle Bin was cut off at the
+  window's edge: it now wraps onto a second line.
+
 ## 0.3.1 (13 Dec 2026)
 
 Fixed:
