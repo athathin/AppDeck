@@ -3,6 +3,13 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.3 (19 Dec 2026)
+
+Fixed:
+- The Settings window is now a normal window: it has its own taskbar button, other windows can go in front of it,
+  and minimizing it sends it to the taskbar instead of a small bar at the bottom of the screen. It still opens
+  over AppDeck's window and closes with it.
+
 ## 0.3.2 (19 Dec 2026)
 
 New:
