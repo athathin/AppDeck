@@ -3,6 +3,12 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.4 (20 Dec 2026)
+
+New:
+- DiskDeck joins the suite: it shows what fills your drives as a map of blocks, with clean-up and duplicates.
+  Install, open, update and uninstall it from AppDeck like the other apps.
+
 ## 0.3.3 (19 Dec 2026)
 
 Fixed:

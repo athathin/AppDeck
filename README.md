@@ -26,7 +26,7 @@ AppDeck is the home of the Deck apps: one card per app with its version, whether
 
 ## Everything it does
 
-- **Cards** for the 11 PC apps and the phone apps: version, running, starts with Windows, update ready.
+- **Cards** for the 12 PC apps and the phone apps: version, running, starts with Windows, update ready.
 - **Install from GitHub**: Install downloads the app from its latest release into the folder you pick, so AppDeck alone is
   enough to get every Deck app. **Update** installs a newer release; **Update all** does every app in turn, with a live log.
 - **App details**: screenshots, features and the latest release of each app, ‹ › to go through them.
@@ -67,6 +67,7 @@ AppDeck is one of the Deck apps: small Windows (and Android) apps that work offl
 | <img src="https://raw.githubusercontent.com/athathin/AppDeck/main/docs/icon.png" width="32" alt=""> | **AppDeck** | One place for all the Deck apps: open, install, update and remove them, PC and phone. |
 | <img src="https://raw.githubusercontent.com/athathin/ChatDeck/main/docs/icon.png" width="32" alt=""> | [ChatDeck](https://github.com/athathin/ChatDeck) | Offline AI chat on your own PC (Ollama), with a Code mode and a memory. |
 | <img src="https://raw.githubusercontent.com/athathin/CleanDeck/main/docs/icon.png" width="32" alt=""> | [CleanDeck](https://github.com/athathin/CleanDeck) | Uninstaller that also removes the leftovers, with a backup of everything it removes. |
+| <img src="https://raw.githubusercontent.com/athathin/DiskDeck/main/docs/icon.png" width="32" alt=""> | [DiskDeck](https://github.com/athathin/DiskDeck) | Shows what fills your drives as a map of blocks, with clean-up and duplicates. |
 | <img src="https://raw.githubusercontent.com/athathin/GameDeck/main/GameDeck/Assets/icon.png" width="32" alt=""> | [GameDeck](https://github.com/athathin/GameDeck) | Every PC game launcher in one library, with a controller-driven Big Picture mode. |
 | <img src="https://raw.githubusercontent.com/athathin/MusicDeck/main/docs/icon.png" width="32" alt=""> | [MusicDeck](https://github.com/athathin/MusicDeck) · [for Android](https://github.com/athathin/MusicDeck-Android) | Music player for your own files, plus streaming from YouTube, SoundCloud and Bandcamp. |
 | <img src="https://raw.githubusercontent.com/athathin/NetDeck/main/docs/icon.png" width="32" alt=""> | [NetDeck](https://github.com/athathin/NetDeck) | The devices on your network, watched from the tray, with alerts, health and tools. |
