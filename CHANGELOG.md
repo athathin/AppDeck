@@ -3,6 +3,13 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.5 (22 Dec 2026)
+
+Fixed:
+- A download that stalls stops after 30 seconds with a message, instead of waiting forever.
+- An update whose download stalls no longer keeps AppDeck from opening: after 30 seconds without any data it gives up, AppDeck starts
+  as it is, and the update is tried again later.
+
 ## 0.3.4 (20 Dec 2026)
 
 New:

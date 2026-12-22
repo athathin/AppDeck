@@ -352,6 +352,9 @@ internal static class Store
 
     // ---------- downloading a release file ----------
 
+    /// <summary>A download that goes quiet this long gives up (the client's own timeout ends with the headers).</summary>
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>Downloads a release file to <paramref name="target"/> (through a .download file, its size and SHA-256 checked),
     /// replacing what's there only when the whole file arrived.</summary>
     public static async Task Download(Asset asset, string target, Action<double> progress)
@@ -361,20 +364,22 @@ internal static class Store
         long expected = asset.Size;
         try
         {
-            using (var response = await Http.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead))
+            using var stall = new CancellationTokenSource(StallTimeout);
+            using (var response = await Http.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead, stall.Token))
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) throw new FileGone(asset.Name);
                 if (!response.IsSuccessStatusCode) throw new WorkFailed($"GitHub answered {(int)response.StatusCode} {response.ReasonPhrase} for {asset.Name}.");
                 // Size 0 = not known (the latest release's address): GitHub's own length is checked then
                 expected = asset.Size > 0 ? asset.Size : response.Content.Headers.ContentLength ?? 0;
-                await using var source = await response.Content.ReadAsStreamAsync();
+                await using var source = await response.Content.ReadAsStreamAsync(stall.Token);
                 await using var file = File.Create(temp);
                 var buffer = new byte[256 * 1024];
                 long done = 0;
                 int read;
                 var last = DateTime.MinValue;
-                while ((read = await source.ReadAsync(buffer)) > 0)
+                while ((read = await source.ReadAsync(buffer, stall.Token)) > 0)
                 {
+                    stall.CancelAfter(StallTimeout);
                     await file.WriteAsync(buffer.AsMemory(0, read));
                     done += read;
                     if (expected > 0 && DateTime.UtcNow - last > TimeSpan.FromMilliseconds(250))
@@ -393,6 +398,7 @@ internal static class Store
             }
             File.Move(temp, target, overwrite: true);
         }
+        catch (OperationCanceledException) { throw new WorkFailed("The download stopped coming: check the internet connection and try again."); }
         finally
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { }
