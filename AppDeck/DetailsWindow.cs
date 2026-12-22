@@ -55,7 +55,6 @@ internal sealed class DetailsWindow : Window
     }
 
     private static Brush R(string key) => (Brush)Application.Current.Resources[key];
-    private static Style S(string key) => (Style)Application.Current.Resources[key];
     private static readonly FontFamily Mono = new("Cascadia Mono, Consolas");
 
     public void ShowApp(AppInfo app)

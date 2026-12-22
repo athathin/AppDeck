@@ -193,7 +193,8 @@ internal static class Work
         {
             case StopWay.Quit:
                 using (var p = Process.Start(new ProcessStartInfo(a.Path, a.QuitArgs!) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(a.Path) ?? "" }))
-                    if (p is not null) await p.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(30)).Token).ContinueWith(_ => { });
+                using (var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                    if (p is not null) await p.WaitForExitAsync(limit.Token).ContinueWith(_ => { });
                 break;
             case StopWay.CloseWindow:
                 foreach (var id in pids)
