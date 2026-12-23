@@ -3,6 +3,15 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.6 (23 Dec 2026)
+
+New:
+- Settings › System › Shortcuts: switches that put AppDeck on the desktop and in the Start menu, or take it away again.
+- The ⋯ menu of each PC app can add a Start menu shortcut too, and remove either shortcut again.
+
+Changed:
+- Changing an app's launch options updates the shortcuts it already has.
+
 ## 0.3.5 (22 Dec 2026)
 
 Fixed:

@@ -89,9 +89,9 @@ internal static class Cleanup
                      Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
                  })
         {
-            foreach (var lnk in Shortcuts(root, root.EndsWith("Desktop", StringComparison.OrdinalIgnoreCase) ? SearchOption.TopDirectoryOnly : SearchOption.AllDirectories))
+            foreach (var lnk in LinksIn(root, root.EndsWith("Desktop", StringComparison.OrdinalIgnoreCase) ? SearchOption.TopDirectoryOnly : SearchOption.AllDirectories))
             {
-                if (!string.Equals(ShortcutTarget(lnk), exe, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(DeckUpdates.Shortcuts.Target(lnk), exe, StringComparison.OrdinalIgnoreCase)) continue;
                 if (Recycle(lnk)) { notes.Add($"Shortcut {lnk} (in the Recycle Bin)"); job.Line("Removed " + lnk); }
             }
         }
@@ -207,24 +207,10 @@ internal static class Cleanup
             .ToList();
     }
 
-    private static IEnumerable<string> Shortcuts(string root, SearchOption depth)
+    private static IEnumerable<string> LinksIn(string root, SearchOption depth)
     {
         try { return Directory.Exists(root) ? Directory.EnumerateFiles(root, "*.lnk", depth).ToList() : []; }
         catch { return []; }
-    }
-
-    /// <summary>A .lnk's target (WScript.Shell, so no COM interop types to declare).</summary>
-    private static string? ShortcutTarget(string lnk)
-    {
-        try
-        {
-            var type = Type.GetTypeFromProgID("WScript.Shell");
-            if (type is null) return null;
-            dynamic shell = Activator.CreateInstance(type)!;
-            try { return (string)shell.CreateShortcut(lnk).TargetPath; }
-            finally { Marshal.FinalReleaseComObject(shell); }
-        }
-        catch { return null; }
     }
 
     /// <summary>Moves a file or folder to the Recycle Bin (silently). False if it's still there afterwards.</summary>

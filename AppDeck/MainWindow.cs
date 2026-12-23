@@ -799,6 +799,11 @@ internal sealed class MainWindow : Window
             into.Items.Add(item);
             return item;
         }
+        void ShortcutItem(string what, string folder)
+        {
+            var there = Shortcuts.Exists(folder, a.Name, a.Path);
+            Item(menu, (there ? "Remove " : "Add ") + what, Fact(a).Exists, () => SetShortcut(a, folder, !there));
+        }
         void Line(ItemsControl into) { if (into.Items.Count > 0 && into.Items[^1] is not Separator) into.Items.Add(new Separator()); }
 
         var facts = Fact(a);
@@ -834,7 +839,8 @@ internal sealed class MainWindow : Window
             Item(menu, "Open", facts.Exists && !busy, () => Open(a));
             Item(menu, "Launch options…", facts.Exists, () => LaunchOptions(a));
             Item(menu, "Show in Explorer", facts.Exists, () => Shell("explorer.exe", $"/select,\"{a.Path}\""));
-            Item(menu, "Add desktop shortcut", facts.Exists, () => DesktopShortcut(a));
+            ShortcutItem("desktop shortcut", Shortcuts.Desktop);
+            ShortcutItem("Start menu shortcut", Shortcuts.StartMenu);
             Item(menu, "Reinstall", facts.Exists && !busy && (releases.Count > 0 || hasSource), async () => await Reinstall(a));
             if (!a.SelfUpdating) Item(menu, "Uninstall…", facts.Exists && !busy, async () => await Uninstall(a), danger: true);
         }
@@ -1203,30 +1209,25 @@ internal sealed class MainWindow : Window
     private void LaunchOptions(AppInfo a)
     {
         var s = State.For(a.Id);
-        if (Ask.Text(this, $"{a.Name}: launch options", "Extra command-line arguments, used whenever AppDeck opens it (and in its desktop shortcut). Leave empty for none.",
+        if (Ask.Text(this, $"{a.Name}: launch options", "Extra command-line arguments, used whenever AppDeck opens it (and in its shortcuts). Leave empty for none.",
                 s.LaunchArgs ?? "") is not { } args) return;
         s.LaunchArgs = args.Trim().Length > 0 ? args.Trim() : null;
         State.Save();
+        foreach (var folder in new[] { Shortcuts.Desktop, Shortcuts.StartMenu })
+            if (Shortcuts.Exists(folder, a.Name, a.Path)) SetShortcut(a, folder, on: true);
     }
 
-    private void DesktopShortcut(AppInfo a)
+    private void SetShortcut(AppInfo a, string folder, bool on)
     {
         try
         {
-            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), a.Name + ".lnk");
-            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
-            dynamic link = shell.CreateShortcut(file);
-            link.TargetPath = a.Path;
-            link.WorkingDirectory = Path.GetDirectoryName(a.Path) ?? "";
-            link.Arguments = string.Join(" ", new[] { a.OpenArgs, Saved(a).LaunchArgs }.Where(x => !string.IsNullOrWhiteSpace(x)));
-            link.IconLocation = a.Path + ",0";
-            link.Save();
-            Ask.Show(this, "Desktop shortcut added", $"\"{a.Name}\" is on the desktop.", ["OK"]);
+            if (on) Shortcuts.Create(folder, a.Name, a.Path, string.Join(" ", new[] { a.OpenArgs, Saved(a).LaunchArgs }.Where(x => !string.IsNullOrWhiteSpace(x))));
+            else Shortcuts.Remove(folder, a.Name, a.Path);
         }
         catch (Exception e)
         {
             Log.Write(e, "Shortcut " + a.Name);
-            Ask.Show(this, "The shortcut wasn't made", e.Message, ["OK"]);
+            Ask.Show(this, $"The shortcut wasn't {(on ? "made" : "removed")}", e.Message, ["OK"]);
         }
     }
 

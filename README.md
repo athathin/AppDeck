@@ -30,8 +30,8 @@ AppDeck is the home of the Deck apps: one card per app with its version, whether
 - **Install from GitHub**: Install downloads the app from its latest release into the folder you pick, so AppDeck alone is
   enough to get every Deck app. **Update** installs a newer release; **Update all** does every app in turn, with a live log.
 - **App details**: screenshots, features and the latest release of each app, ‹ › to go through them.
-- **⋯ menu**: choose a version, release notes, launch options, show in Explorer, desktop shortcut, reinstall, uninstall,
-  GitHub links, pin to top and hide.
+- **⋯ menu**: choose a version, release notes, launch options, show in Explorer, desktop and Start menu shortcuts,
+  reinstall, uninstall, GitHub links, pin to top and hide.
 - **Phone apps**: sees which ones a phone connected by USB has, and their versions.
 - **Sort and search**: by name, last updated or last opened.
 
