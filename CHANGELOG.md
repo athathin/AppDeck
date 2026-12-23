@@ -3,6 +3,12 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.7 (23 Dec 2026)
+
+Fixed:
+- Installing apps and finding their updates also works when GitHub's hourly limit for this internet connection is used up: AppDeck
+  then asks GitHub's normal pages. Before, installing could stop with "check the internet connection", and updates showed up later.
+
 ## 0.3.6 (23 Dec 2026)
 
 New:

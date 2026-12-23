@@ -36,7 +36,7 @@ internal sealed class StoreInfo
 /// <summary>
 /// The apps' GitHub repos (github.com/athathin/&lt;Repo&gt;), read for installing from releases and for the details page:
 /// the releases list from the API (with an ETag, so an unchanged list doesn't count against GitHub's hourly limit) and the
-/// README from raw.githubusercontent.com. Everything is kept in the data folder (online\), so it shows offline too.
+/// README from raw.githubusercontent.com. Once the limit is used up, the latest release comes from GitHub's normal pages. Everything is kept in the data folder (online\), so it shows offline too.
 /// Only github.com and its download hosts are reached.
 /// </summary>
 internal static class Store
@@ -47,7 +47,7 @@ internal static class Store
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(30);
-    /// <summary>GitHub said "too many requests": no more asking until then.</summary>
+    /// <summary>GitHub said "too many requests": its API isn't asked until then (its pages, which have no such limit, are).</summary>
     private static DateTime _pausedUntil;
 
     private static HttpClient CreateClient()
@@ -100,7 +100,6 @@ internal static class Store
         // a few at a time: 16 repos one after the other took several seconds
         await Parallel.ForEachAsync(repos.Distinct(StringComparer.OrdinalIgnoreCase), new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (repo, _) =>
         {
-            if (DateTime.UtcNow < _pausedUntil) return;
             var known = Get(repo);
             try
             {
@@ -127,8 +126,8 @@ internal static class Store
     /// since each new release removes the files of the older ones). False when GitHub couldn't be read.</summary>
     public static async Task<bool> FreshAsync(string? repo)
     {
-        if (repo is null || DateTime.UtcNow < _pausedUntil) return false;
-        try { await ReadAsync(repo, Get(repo)); return DateTime.UtcNow >= _pausedUntil; }
+        if (repo is null) return false;
+        try { await ReadAsync(repo, Get(repo)); return true; }
         catch (Exception e) { Log.Write(e, "Store read " + repo); return false; }
     }
 
@@ -144,18 +143,20 @@ internal static class Store
         };
         var changed = false;
 
-        using (var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Owner}/{repo}/releases?per_page=30"))
+        if (DateTime.UtcNow < _pausedUntil) changed = await ReadLatestPageAsync(info);
+        else
         {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Owner}/{repo}/releases?per_page=30");
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
             if (info.ReleasesETag is { } etag && info.Releases.Count > 0) request.Headers.TryAddWithoutValidation("If-None-Match", etag);
             using var response = await Http.SendAsync(request);
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
             {
                 _pausedUntil = DateTime.UtcNow.AddMinutes(15);
-                Log.Write($"GitHub limit reached while reading {repo}: waiting 15 minutes");
-                return false;
+                Log.Write($"GitHub limit reached while reading {repo}: using its pages for 15 minutes");
+                changed = await ReadLatestPageAsync(info);
             }
-            if (response.StatusCode == HttpStatusCode.OK)
+            else if (response.StatusCode == HttpStatusCode.OK)
             {
                 var text = await response.Content.ReadAsStringAsync();
                 info.Releases = ParseReleases(text, repo);
@@ -184,6 +185,30 @@ internal static class Store
     }
 
     /// <summary>The API's releases list: published ones (no drafts, no pre-releases), newest first, only files from the repo itself.</summary>
+    /// <summary>Without the API: the tag that github.com/…/releases/latest leads to, put first in the list when it's a new one (its
+    /// size, checksum and notes come with the next reading of the API). True when it was new; throws when GitHub can't be reached.</summary>
+    private static async Task<bool> ReadLatestPageAsync(StoreInfo info)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Head, ReleasesUrl(info.Repo) + "/latest");
+        using var response = await Http.SendAsync(request);
+        if (response.StatusCode == HttpStatusCode.NotFound) return false;
+        response.EnsureSuccessStatusCode();
+        return AddLatest(info, response.RequestMessage?.RequestUri?.AbsoluteUri);
+    }
+
+    internal static bool AddLatest(StoreInfo info, string? page)
+    {
+        const string part = "/releases/tag/";
+        var at = page?.LastIndexOf(part, StringComparison.OrdinalIgnoreCase) ?? -1;
+        if (at < 0) return false;   // (no release yet)
+        var tag = Uri.UnescapeDataString(page![(at + part.Length)..]);
+        if (info.Releases.Any(r => r.Tag == tag)) return false;
+        var file = Catalog.Known.FirstOrDefault(a => a.Repo == info.Repo)?.AssetName ?? $"{info.Repo}-win-x64.exe";
+        var url = $"{ReleasesUrl(info.Repo)}/download/{Uri.EscapeDataString(tag)}/{file}";
+        info.Releases = [new Release(tag, tag.TrimStart('v', 'V'), null, null, [new Asset(file, 0, url, null)]), .. info.Releases];
+        return true;
+    }
+
     internal static List<Release> ParseReleases(string json, string repo)
     {
         var list = new List<Release>();
@@ -406,7 +431,7 @@ internal static class Store
     }
 
     public static string Size(long bytes) =>
-        bytes >= 1024 * 1024 ? $"{bytes / 1024d / 1024d:0.#} MB" : bytes >= 1024 ? $"{bytes / 1024d:0} KB" : $"{bytes} bytes";
+        bytes <= 0 ? "size not known yet" : bytes >= 1024 * 1024 ? $"{bytes / 1024d / 1024d:0.#} MB" : bytes >= 1024 ? $"{bytes / 1024d:0} KB" : $"{bytes} bytes";
 }
 
 /// <summary>GitHub has no such file (404): the release's files were removed when a newer release came out.</summary>
