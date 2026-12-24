@@ -162,24 +162,24 @@ internal static class Work
     /// latest release (whatever its version) instead.</summary>
     private static async Task Get(Job job, Release release, Asset asset, bool latest, string target, string what)
     {
+        if (job.App.Repo is not { } repo) throw new WorkFailed("It has no GitHub releases.");
         job.Say($"Downloading {what} ({Store.Size(asset.Size)})…");
         job.Line($"From {asset.Url}");
         try
         {
-            await Store.Download(asset, target, p => job.Say($"Downloading {what}… {p:0%}"));
-            job.Line(asset.Sha256 is null ? "Size checked." : "Size and SHA-256 checked.");
+            await Store.Download(await Store.CheckableAsync(repo, asset), target, p => job.Say($"Downloading {what}… {p:0%}"));
         }
-        catch (FileGone) when (latest && job.App.Repo is { } repo)
+        catch (FileGone) when (latest)
         {
-            var url = Store.LatestUrl(repo, asset.Name);
             job.Line($"GitHub no longer has {release.Tag}'s file: downloading the latest release's instead.");
             job.Say("Downloading the latest release…");
-            job.Line($"From {url}");
-            try { await Store.Download(asset with { Url = url, Size = 0, Sha256 = null }, target, p => job.Say($"Downloading the latest release… {p:0%}")); }
+            var now = await Store.LatestAssetAsync(repo, asset.Name) ?? throw new WorkFailed($"{job.App.Name} has no release on GitHub.");
+            job.Line($"From {now.Url}");
+            try { await Store.Download(await Store.CheckableAsync(repo, now), target, p => job.Say($"Downloading the latest release… {p:0%}")); }
             catch (FileGone) { throw new WorkFailed($"GitHub has no {asset.Name} in the latest release."); }
-            job.Line("Size checked.");
         }
         catch (FileGone e) { throw new WorkFailed(e.Message); }
+        job.Line("Size and SHA-256 checked.");
     }
 
     /// <summary>Stops the app if it runs and waits until no copy of it is left. Returns whether it was running.</summary>

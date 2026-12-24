@@ -89,6 +89,20 @@ internal static class Catalog
         if (string.IsNullOrEmpty(folder)) folder = a.Name;
         return System.IO.Path.Combine(root, folder, System.IO.Path.GetFileName(a.Path));
     }
+
+    /// <summary>A remembered place is one the install dialog makes (picked folder\its folder\its exe). Uninstall removes that folder,
+    /// so a state.json that says anything else isn't followed.</summary>
+    internal static bool IsInstallTarget(AppInfo a, string path)
+    {
+        try
+        {
+            return System.IO.Path.IsPathFullyQualified(path) && System.IO.Path.GetFullPath(path) is var full &&
+                System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(full)) is { } root &&
+                string.Equals(InstallTarget(a, root), full, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException) { return false; }
+    }
+
     private static string Apps(string rest) => System.IO.Path.Combine(AppsRoot, rest);
     private static string Project(string name) => System.IO.Path.Combine(ProjectsRoot, name);
     private static string Data(string name) => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), name);
@@ -161,7 +175,7 @@ internal static class Catalog
         var all = Known.ToList();
         // apps installed somewhere else than their usual place (picked in the install dialog)
         for (var i = 0; i < all.Count; i++)
-            if (State.Current.Apps.TryGetValue(all[i].Id, out var st) && st.InstallPath is { Length: > 0 } moved && moved != all[i].Path)
+            if (State.Current.Apps.TryGetValue(all[i].Id, out var st) && st.InstallPath is { Length: > 0 } moved && moved != all[i].Path && IsInstallTarget(all[i], moved))
             {
                 var oldPath = all[i].Path;
                 for (var j = 0; j < all.Count; j++)

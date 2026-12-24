@@ -85,7 +85,7 @@ internal static partial class Sources
     public static ApkInfo? ApkVersion(string apk) => Cached(apk, () =>
     {
         if (Tools.Aapt2 is not { } aapt) return null;
-        var (code, output) = Tools.Run(aapt, $"dump badging \"{apk}\"", TimeSpan.FromSeconds(20));
+        var (code, output) = Tools.Run(aapt, ["dump", "badging", apk], TimeSpan.FromSeconds(20));
         if (code != 0) return null;
         var m = Badging().Match(output);
         return m.Success ? new ApkInfo(m.Groups["name"].Value, long.Parse(m.Groups["code"].Value), m.Groups["pkg"].Value) : null;
@@ -151,8 +151,9 @@ internal static class Tools
     }
 
     /// <summary>Runs a tool with no window and returns its exit code and output (stdout + stderr). -1 on timeout.</summary>
-    public static (int Code, string Output) Run(string exe, string args, TimeSpan timeout)
+    public static (int Code, string Output) Run(string exe, IEnumerable<string> args, TimeSpan timeout)
     {
+        // (an argument list: .NET quotes each one, so nothing in a path or name can turn into another argument)
         using var p = Process.Start(new ProcessStartInfo(exe, args)
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,

@@ -16,6 +16,9 @@ internal static class Procs
         var wanted = apps.Where(a => a.Kind != Kind.Phone)
             .GroupBy(a => Path.GetFileNameWithoutExtension(a.Path), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Select(a => a.Path).ToList(), StringComparer.OrdinalIgnoreCase);
+        // an app that starts with Windows as administrator does so from its copy in Program Files: that's the app running too
+        var copies = apps.Where(a => a.LogonTask is not null)
+            .ToDictionary(a => DeckUpdates.Admin.ProtectedExe(a.LogonTask!), a => a.Path, StringComparer.OrdinalIgnoreCase);
         var result = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in Process.GetProcesses())
         {
@@ -23,6 +26,7 @@ internal static class Procs
             {
                 if (!wanted.ContainsKey(p.ProcessName)) continue;
                 if (ImagePath(p.Id) is not { } path) continue;
+                if (copies.TryGetValue(path, out var home)) path = home;
                 if (!result.TryGetValue(path, out var ids)) result[path] = ids = [];
                 ids.Add(p.Id);
             }

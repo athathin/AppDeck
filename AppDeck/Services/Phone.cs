@@ -16,7 +16,7 @@ internal static partial class Phone
     {
         var list = new List<Device>();
         if (Tools.Adb is not { } adb) return list;
-        var (code, output) = Tools.Run(adb, "devices -l", TimeSpan.FromSeconds(15));
+        var (code, output) = Tools.Run(adb, ["devices", "-l"], TimeSpan.FromSeconds(15));
         if (code != 0) return list;
         foreach (var line in output.Split('\n').Skip(1))
         {
@@ -32,10 +32,10 @@ internal static partial class Phone
     public static Dictionary<string, OnPhone> Installed(string serial, IEnumerable<string> packages)
     {
         var result = new Dictionary<string, OnPhone>(StringComparer.Ordinal);
-        var list = packages.Distinct().ToList();
+        var list = packages.Distinct().Where(IsPackage).ToList();
         if (Tools.Adb is not { } adb || list.Count == 0) return result;
         var script = string.Join("; ", list.Select(p => $"echo @{p}; dumpsys package {p} | grep -E 'versionCode=|versionName='"));
-        var (code, output) = Tools.Run(adb, $"-s {serial} shell \"{script}\"", TimeSpan.FromSeconds(20));
+        var (code, output) = Tools.Run(adb, ["-s", serial, "shell", script], TimeSpan.FromSeconds(20));
         if (code != 0) return result;
         return ParseInstalled(output);
     }
@@ -67,7 +67,7 @@ internal static partial class Phone
     public static string? Install(string serial, string apk, Action<string> line)
     {
         if (Tools.Adb is not { } adb) return "adb isn't installed (Android SDK platform-tools).";
-        var (code, output) = Tools.Run(adb, $"-s {serial} install -r \"{apk}\"", TimeSpan.FromMinutes(5));
+        var (code, output) = Tools.Run(adb, ["-s", serial, "install", "-r", apk], TimeSpan.FromMinutes(5));
         foreach (var l in output.Split('\n', StringSplitOptions.RemoveEmptyEntries)) line(l.TrimEnd());
         if (code == 0 && output.Contains("Success")) return null;
         if (output.Contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE"))
@@ -80,12 +80,18 @@ internal static partial class Phone
 
     public static string? Uninstall(string serial, string package, Action<string> line)
     {
+        if (!IsPackage(package)) return $"\"{package}\" isn't an Android package name.";
         if (Tools.Adb is not { } adb) return "adb isn't installed (Android SDK platform-tools).";
-        var (code, output) = Tools.Run(adb, $"-s {serial} uninstall {package}", TimeSpan.FromMinutes(2));
+        var (code, output) = Tools.Run(adb, ["-s", serial, "uninstall", package], TimeSpan.FromMinutes(2));
         foreach (var l in output.Split('\n', StringSplitOptions.RemoveEmptyEntries)) line(l.TrimEnd());
         return code == 0 && output.Contains("Success") ? null : "adb uninstall failed: " + output.Trim();
     }
 
+    /// <summary>An Android package name ("com.athathin.tapdeck"). The phone's shell reads it as part of a command, and a new app's
+    /// comes from its project's files, so anything else is left out.</summary>
+    internal static bool IsPackage(string name) => PackageRx().IsMatch(name);
+
+    [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\z")] private static partial Regex PackageRx();
     [GeneratedRegex(@"versionCode=(\d+)")] private static partial Regex CodeRx();
     [GeneratedRegex(@"versionName=(\S+)")] private static partial Regex NameRx();
 }

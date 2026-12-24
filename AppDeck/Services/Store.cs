@@ -131,8 +131,50 @@ internal static class Store
         catch (Exception e) { Log.Write(e, "Store read " + repo); return false; }
     }
 
-    /// <summary>The address of the file in the repo's latest release (GitHub sends it there, whatever the version).</summary>
-    public static string LatestUrl(string repo, string assetName) => $"https://github.com/{Owner}/{repo}/releases/latest/download/{assetName}";
+    /// <summary>The file of the repo's latest release as GitHub has it right now (whatever the version); null when there's no release.</summary>
+    public static async Task<Asset?> LatestAssetAsync(string repo, string assetName) =>
+        TagFrom(await LatestPageAsync(repo)) is { } tag ? new Asset(assetName, 0, FileUrl(repo, tag, assetName), null) : null;
+
+    private static string FileUrl(string repo, string tag, string assetName) => $"{ReleasesUrl(repo)}/download/{Uri.EscapeDataString(tag)}/{assetName}";
+
+    /// <summary>The address of the latest release's page; null when there's no release. Throws when GitHub can't be reached.</summary>
+    private static async Task<string?> LatestPageAsync(string repo)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Head, ReleasesUrl(repo) + "/latest");
+        using var response = await Http.SendAsync(request);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return response.RequestMessage?.RequestUri?.AbsoluteUri;
+    }
+
+    private static string? TagFrom(string? page)
+    {
+        const string part = "/releases/tag/";
+        var at = page?.LastIndexOf(part, StringComparison.OrdinalIgnoreCase) ?? -1;
+        return at < 0 ? null : Uri.UnescapeDataString(page![(at + part.Length)..]);
+    }
+
+    /// <summary>The file with its checksum (one read without the API gets it from the release's page), once the developer's signature
+    /// for it is checked. Throws when GitHub gives no checksum, when the signature isn't there or is for something else, or when the address isn't one of the repo's own release files (a saved list that was changed): nothing is installed unchecked.</summary>
+    public static async Task<Asset> CheckableAsync(string repo, Asset asset)
+    {
+        if (TagOf(repo, asset) is not { } tag) throw new WorkFailed($"{asset.Url} isn't a release file of {repo}: not downloaded.");
+        using var limit = new CancellationTokenSource(StallTimeout);
+        var sha = asset.Sha256 ?? await DeckUpdates.Updater.PageDigestAsync($"{Owner}/{repo}", tag, asset.Name, limit.Token)
+            ?? throw new WorkFailed($"GitHub gave no checksum for {asset.Name}, so it wasn't downloaded: try again later.");
+        if (!DeckUpdates.Signing.IsValid(repo, tag, asset.Name, sha, await DeckUpdates.Updater.SignatureAsync(asset.Url, limit.Token)))
+            throw new WorkFailed($"{asset.Name} {tag} doesn't have the developer's signature, so it wasn't downloaded.");
+        return asset with { Sha256 = sha };
+    }
+
+    /// <summary>The release tag in the file's address; null when that isn't exactly github.com/athathin/repo/releases/download/tag/name.</summary>
+    internal static string? TagOf(string repo, Asset asset)
+    {
+        var start = ReleasesUrl(repo) + "/download/";
+        if (!asset.Url.StartsWith(start, StringComparison.OrdinalIgnoreCase)) return null;
+        var parts = asset.Url[start.Length..].Split('/');
+        return parts.Length == 2 && parts[0] is not ("" or "." or "..") && parts[1] == asset.Name ? Uri.UnescapeDataString(parts[0]) : null;
+    }
 
     private static async Task<bool> ReadAsync(string repo, StoreInfo? known)
     {
@@ -184,31 +226,20 @@ internal static class Store
         return changed;
     }
 
-    /// <summary>The API's releases list: published ones (no drafts, no pre-releases), newest first, only files from the repo itself.</summary>
     /// <summary>Without the API: the tag that github.com/…/releases/latest leads to, put first in the list when it's a new one (its
     /// size, checksum and notes come with the next reading of the API). True when it was new; throws when GitHub can't be reached.</summary>
-    private static async Task<bool> ReadLatestPageAsync(StoreInfo info)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Head, ReleasesUrl(info.Repo) + "/latest");
-        using var response = await Http.SendAsync(request);
-        if (response.StatusCode == HttpStatusCode.NotFound) return false;
-        response.EnsureSuccessStatusCode();
-        return AddLatest(info, response.RequestMessage?.RequestUri?.AbsoluteUri);
-    }
+    private static async Task<bool> ReadLatestPageAsync(StoreInfo info) => AddLatest(info, await LatestPageAsync(info.Repo));
 
     internal static bool AddLatest(StoreInfo info, string? page)
     {
-        const string part = "/releases/tag/";
-        var at = page?.LastIndexOf(part, StringComparison.OrdinalIgnoreCase) ?? -1;
-        if (at < 0) return false;   // (no release yet)
-        var tag = Uri.UnescapeDataString(page![(at + part.Length)..]);
+        if (TagFrom(page) is not { } tag) return false;   // (no release yet)
         if (info.Releases.Any(r => r.Tag == tag)) return false;
         var file = Catalog.Known.FirstOrDefault(a => a.Repo == info.Repo)?.AssetName ?? $"{info.Repo}-win-x64.exe";
-        var url = $"{ReleasesUrl(info.Repo)}/download/{Uri.EscapeDataString(tag)}/{file}";
-        info.Releases = [new Release(tag, tag.TrimStart('v', 'V'), null, null, [new Asset(file, 0, url, null)]), .. info.Releases];
+        info.Releases = [new Release(tag, tag.TrimStart('v', 'V'), null, null, [new Asset(file, 0, FileUrl(info.Repo, tag, file), null)]), .. info.Releases];
         return true;
     }
 
+    /// <summary>The API's releases list: published ones (no drafts, no pre-releases), newest first, only files from the repo itself.</summary>
     internal static List<Release> ParseReleases(string json, string repo)
     {
         var list = new List<Release>();
@@ -384,6 +415,7 @@ internal static class Store
     /// replacing what's there only when the whole file arrived.</summary>
     public static async Task Download(Asset asset, string target, Action<double> progress)
     {
+        if (asset.Sha256 is null) throw new WorkFailed($"There's no checksum for {asset.Name}: not downloaded.");
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         var temp = target + ".download";
         long expected = asset.Size;
@@ -415,11 +447,10 @@ internal static class Store
                 }
             }
             if (expected > 0 && new FileInfo(temp).Length != expected) throw new WorkFailed("The download is incomplete: try again.");
-            if (asset.Sha256 is { } sha)
             {
                 await using var check = File.OpenRead(temp);
                 var hash = Convert.ToHexString(await SHA256.HashDataAsync(check));
-                if (!hash.Equals(sha, StringComparison.OrdinalIgnoreCase)) throw new WorkFailed("The download doesn't match the release (SHA-256 differs): not installed.");
+                if (!hash.Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase)) throw new WorkFailed("The download doesn't match the release (SHA-256 differs): not installed.");
             }
             File.Move(temp, target, overwrite: true);
         }

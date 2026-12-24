@@ -32,7 +32,7 @@ internal static class Cleanup
         string Export(string key)
         {
             var file = Path.Combine(backup, $"{++regFile:00}.reg");
-            var (code, _) = Tools.Run("reg.exe", $"export \"{key}\" \"{file}\" /y", TimeSpan.FromSeconds(30));
+            var (code, _) = Tools.Run("reg.exe", ["export", key, file, "/y"], TimeSpan.FromSeconds(30));
             if (code != 0) throw new WorkFailed($"Couldn't back up {key}, so nothing was removed from the registry.");
             return file;
         }
@@ -97,19 +97,23 @@ internal static class Cleanup
         }
 
         // a logon task (SenseDeck starts as admin through one): removing it needs admin, so Windows asks
-        if (a.LogonTask is { } task && Procs.Tasks([task]).Count > 0)
+        // (with it goes the copy in Program Files that the task starts)
+        if (a.LogonTask is { } task && (Procs.Tasks([task]).Count > 0 || Directory.Exists(DeckUpdates.Admin.ProtectedFolder(task))))
         {
             job.Say("Removing its logon task (Windows asks for admin)…");
+            var copy = DeckUpdates.Admin.ProtectedFolder(task);
             var xml = Path.Combine(backup, task + ".task.xml");
-            var (code, output) = Tools.Run("schtasks.exe", $"/Query /TN \"{task}\" /XML", TimeSpan.FromSeconds(20));
+            var (code, output) = Tools.Run("schtasks.exe", ["/Query", "/TN", task, "/XML"], TimeSpan.FromSeconds(20));
             if (code == 0) File.WriteAllText(xml, output, Encoding.Unicode);
             try
             {
-                using var p = Process.Start(new ProcessStartInfo("schtasks.exe", $"/Delete /TN \"{task}\" /F") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+                using var p = Process.Start(new ProcessStartInfo(DeckUpdates.Admin.SystemExe("cmd.exe"),
+                    $"/d /s /c \"\"{DeckUpdates.Admin.SystemExe("schtasks.exe")}\" /Delete /TN \"{task}\" /F & rmdir /s /q \"{copy}\"\"") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
                 p?.WaitForExit(30000);
                 notes.Add(Procs.Tasks([task]).Count == 0
                     ? $"Logon task \"{task}\" (saved as {Path.GetFileName(xml)}: schtasks /Create /TN \"{task}\" /XML \"{xml}\" as admin puts it back)"
                     : $"Logon task \"{task}\" could NOT be removed: delete it in Task Scheduler.");
+                if (Directory.Exists(copy)) notes.Add($"{copy} could NOT be removed: delete it yourself.");
             }
             catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)
             {
