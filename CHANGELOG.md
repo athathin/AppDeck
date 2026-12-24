@@ -3,6 +3,16 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.8 (24 Dec 2026)
+
+Security:
+- Apps, phone apps and updates are only installed when they carry the developer's signature and match their checksum. Anything else that
+  somebody puts on a GitHub page isn't downloaded.
+- Uninstalling only removes folders that AppDeck's install window made, whatever its saved list says.
+
+Changed:
+- An app that starts with Windows from its protected copy in Program Files (SenseDeck) shows as running, and uninstalling it removes that copy too.
+
 ## 0.3.7 (23 Dec 2026)
 
 Fixed:
