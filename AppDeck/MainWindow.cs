@@ -737,7 +737,7 @@ internal sealed class MainWindow : Window
         {
             main = new Button { Content = phone is not null ? "Up to date" : "Show file", Padding = new Thickness(16, 8, 16, 8), IsEnabled = phone is null && !busy };
             Named(main, $"Show the {a.Name} APK");
-            main.Click += (_, _) => Shell("explorer.exe", $"/select,\"{a.Path}\"");
+            main.Click += (_, _) => DeckUpdates.FolderWindow.Show(a.Path);
         }
         buttons.Children.Add(main);
     }
@@ -830,7 +830,7 @@ internal sealed class MainWindow : Window
             var on = OnThePhone(a);
             Item(menu, on is null ? "Install on the phone" : "Install on the phone again", phone is not null && (facts.Exists || releases.Count > 0) && !busy,
                 async () => await PhoneJob(a, build: false, install: true, download: facts.Exists ? null : releases.FirstOrDefault()));
-            Item(menu, "Show in Explorer", facts.Exists, () => Shell("explorer.exe", $"/select,\"{a.Path}\""));
+            Item(menu, "Show in folder", facts.Exists, () => DeckUpdates.FolderWindow.Show(a.Path));
             Item(menu, "Reinstall", releases.Count > 0 && !busy, async () => await PhoneJob(a, build: false, install: phone is not null && on is not null, download: releases[0]));
             Item(menu, "Remove from the phone…", phone is not null && on is not null && !busy, async () => await RemoveFromPhone(a), danger: true);
         }
@@ -838,7 +838,7 @@ internal sealed class MainWindow : Window
         {
             Item(menu, "Open", facts.Exists && !busy, () => Open(a));
             Item(menu, "Launch options…", facts.Exists, () => LaunchOptions(a));
-            Item(menu, "Show in Explorer", facts.Exists, () => Shell("explorer.exe", $"/select,\"{a.Path}\""));
+            Item(menu, "Show in folder", facts.Exists, () => DeckUpdates.FolderWindow.Show(a.Path));
             ShortcutItem("desktop shortcut", Shortcuts.Desktop);
             ShortcutItem("Start menu shortcut", Shortcuts.StartMenu);
             Item(menu, "Reinstall", facts.Exists && !busy && (releases.Count > 0 || hasSource), async () => await Reinstall(a));

@@ -3,6 +3,11 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## Next
+
+New:
+- Folders and "Show in folder" open in the program you use for folders, if that isn't File Explorer.
+
 ## 0.3.8 (24 Dec 2026)
 
 Security:

@@ -48,12 +48,12 @@ internal static class Procs
     }
 
     /// <summary>Opens the app: starts it (a tray app shows its window when it already runs), brings a running window to the front,
-    /// or shows a phone app's file in Explorer.</summary>
+    /// or shows a phone app's file in its folder.</summary>
     public static void Open(AppInfo a, IReadOnlyList<int>? running)
     {
         if (a.Kind == Kind.Phone)
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{a.Path}\"") { UseShellExecute = true });
+            DeckUpdates.FolderWindow.Show(a.Path);
             return;
         }
         if (a.Kind == Kind.Window && running is { Count: > 0 } && Focus(running)) return;
