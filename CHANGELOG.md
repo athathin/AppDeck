@@ -13,6 +13,7 @@ Fixed:
 - An app that got a new icon with an update shows it, instead of the old one Windows remembers.
 - A settings or data file that another program holds open for a moment no longer makes AppDeck start empty, and a damaged one is kept as a copy.
 - When an update fails, the app that was closed for it is started again.
+- Removing BarDeck also undoes what it had set in other programs, like Claude Code's status line.
 - When an app's folder doesn't fit in the Recycle Bin, Windows asks before it is deleted for good.
 
 ## 0.3.8 (24 Dec 2026)

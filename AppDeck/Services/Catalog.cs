@@ -29,6 +29,8 @@ internal sealed record AppInfo(
     string? OpenArgs = null,
     /// <summary>Arguments that ask the running copy to exit (e.g. "--quit"); null = no clean way from outside.</summary>
     string? QuitArgs = null,
+    /// <summary>Arguments that make it undo what it set outside its folder, before it is removed.</summary>
+    string? CleanUpArgs = null,
     /// <summary>The exe's FileVersion means the app's version.</summary>
     bool ShowVersion = true,
     /// <summary>The name of a logon task that starts it with Windows (SenseDeck runs elevated that way).</summary>
@@ -128,7 +130,7 @@ internal static class Catalog
             GameDeckExe, Project("GameDeck"), Section.Apps, Kind.Tray, DataDir: Data("GameDeck"), SelfUpdating: true, Repo: "GameDeck"),
         new("bardeck", "BarDeck", "Your taskbar, rebuilt",
             "A floating bar in place of the taskbar, with its own Start and search, Alt+Tab, quick settings, clipboard list and notifications. Quitting it brings the taskbar back.",
-            Apps(@"BarDeck\bardeck.exe"), Project("BarDeck"), Section.Apps, Kind.Tray, QuitArgs: "--quit", Repo: "BarDeck",
+            Apps(@"BarDeck\bardeck.exe"), Project("BarDeck"), Section.Apps, Kind.Tray, QuitArgs: "--quit", CleanUpArgs: "--clean-up", Repo: "BarDeck",
             DataDir: System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BarDeck")),
         Deck("ChatDeck", "Offline AI chat",
             "Chats with local models on Ollama, a Code mode, files to ask about, and a Memory it keeps. Can use the PC when you allow it."),

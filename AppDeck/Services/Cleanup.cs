@@ -39,6 +39,9 @@ internal static class Cleanup
             return file;
         }
 
+        if (a.CleanUpArgs is not null) job.Say($"{a.Name} cleans up after itself…");
+        if (CleansUp(a) is { } cleaned) notes.Add(cleaned);
+
         // Start with Windows (this user's Run key)
         job.Say("Removing Start with Windows…");
         using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true))
@@ -147,6 +150,15 @@ internal static class Cleanup
             Environment.NewLine);
         foreach (var n in notes) job.Line("- " + n);
         job.Line("Backup: " + backup);
+    }
+
+    /// <summary>Lets the app undo what only it knows of (BarDeck: Claude Code's status line). What it did, for the notes; null when it has nothing like that.</summary>
+    internal static string? CleansUp(AppInfo a)
+    {
+        if (a.CleanUpArgs is not { } args) return null;
+        try { if (Tools.Run(a.Path, args.Split(' '), TimeSpan.FromSeconds(30)).Code == 0) return $"What {a.Name} had set in other programs (undone by itself)"; }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { }
+        return $"What {a.Name} had set in other programs could NOT be undone.";
     }
 
     /// <summary>A folder directly inside the given root, not one of the shared ones.</summary>
