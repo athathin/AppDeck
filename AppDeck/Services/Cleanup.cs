@@ -18,6 +18,8 @@ internal static class Cleanup
     private static readonly HashSet<string> SkipBranches = new(StringComparer.OrdinalIgnoreCase)
         { "CLSID", "Interface", "TypeLib", "WOW6432Node", "Local Settings", "Extensions", "ActivatableClasses", "PackagedCom" };
 
+    private const string ExplorerButton = @"CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
+
     public static async Task Uninstall(Job job, bool deleteData, bool mayEnd)
     {
         var a = job.App;
@@ -133,7 +135,7 @@ internal static class Cleanup
         if (deleteData && a.DataDir is { } data && Directory.Exists(data))
         {
             job.Say("Moving its data to the Recycle Bin…");
-            if (IsOwnFolder(data, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) && Recycle(data))
+            if (IsOwnData(data) && Recycle(data))
                 notes.Add($"Data {data} (in the Recycle Bin)");
             else notes.Add($"Data {data} could NOT be removed.");
         }
@@ -157,14 +159,20 @@ internal static class Cleanup
                && !string.Equals(name, "Android", StringComparison.OrdinalIgnoreCase) && !string.Equals(name, "Share", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>A data folder of its own in %AppData% or %LocalAppData%.</summary>
+    internal static bool IsOwnData(string data) => IsOwnFolder(data, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))
+        || IsOwnFolder(data, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
     /// <summary>The keys (and lone values) under HKCU\Software\Classes that belong to this exe: (key, null) = remove the key,
     /// (key, value) = remove only that value.</summary>
-    public static List<(string Key, string? Value)> Find(string exe, string appName)
+    public static List<(string Key, string? Value)> Find(string exe, string appName, string root = @"Software\Classes")
     {
         var hits = new List<(string Key, string? Value)>();
-        using var classes = Registry.CurrentUser.OpenSubKey(@"Software\Classes");
+        using var classes = Registry.CurrentUser.OpenSubKey(root);
         if (classes is null) return hits;
         Walk(classes, "", 0, exe, hits);
+        // (of the skipped branches, only the entry behind File Explorer's taskbar button can be an app's: FileDeck's)
+        using (var button = classes.OpenSubKey(ExplorerButton)) if (button is not null) Walk(button, ExplorerButton, 1, exe, hits);
         return Owners(hits, appName);
     }
 
@@ -225,7 +233,7 @@ internal static class Cleanup
         {
             wFunc = 3, // FO_DELETE
             pFrom = path + "\0\0",
-            fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400 // ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI
+            fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400 | 0x4000 // ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI | WANTNUKEWARNING (asks before deleting for good)
         };
         var result = SHFileOperation(ref op);
         return result == 0 && !op.fAnyOperationsAborted && !File.Exists(path) && !Directory.Exists(path);

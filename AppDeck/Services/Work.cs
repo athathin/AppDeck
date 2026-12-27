@@ -101,9 +101,10 @@ internal static class Work
         var wasRunning = await Stop(job, mayEnd);
 
         job.Say($"Building {a.Name} {Sources.CsprojVersion(csproj)}…");
-        var code = await Stream(job, dotnet,
+        var code = 0;
+        await OrStartAgain(job, a, wasRunning, async () => code = await Stream(job, dotnet,
             $"publish \"{csproj}\" -c Release -r win-x64 --self-contained false -o \"{folder}\" -nologo -nodeReuse:false",
-            Path.GetDirectoryName(csproj)!, null, TimeSpan.FromMinutes(15));
+            Path.GetDirectoryName(csproj)!, null, TimeSpan.FromMinutes(15)));
         if (code != 0)
         {
             if (wasRunning) TryStart(job, a, tray: true);
@@ -125,10 +126,21 @@ internal static class Work
         var firstInstall = !File.Exists(target);
         var wasRunning = !firstInstall && await Stop(job, mayEnd);
         job.Line($"To {target}");
-        await Get(job, r, asset, latest, target, $"{a.Name} {r.Version}");
         var started = a with { Path = target };
+        await OrStartAgain(job, started, wasRunning, () => Get(job, r, asset, latest, target, $"{a.Name} {r.Version}"));
         if (wasRunning) TryStart(job, started, tray: true);
         else if (firstInstall) TryStart(job, started, tray: false);
+    }
+
+    /// <summary>Does the work on an app that was closed for it; when that fails, the app (still its old version) is started again.</summary>
+    internal static async Task OrStartAgain(Job job, AppInfo a, bool wasRunning, Func<Task> work)
+    {
+        try { await work(); }
+        catch when (wasRunning)
+        {
+            TryStart(job, a, tray: true);
+            throw;
+        }
     }
 
     /// <summary>Downloads a phone app's APK from its GitHub release into Apps\Android (to install on the phone from there).</summary>

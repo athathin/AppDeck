@@ -87,8 +87,7 @@ internal static class Store
         {
             Directory.CreateDirectory(Folder);
             var file = Path.Combine(Folder, info.Repo + ".json");
-            File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(info, Json));
-            File.Move(file + ".tmp", file, overwrite: true);
+            DeckUpdates.SafeFile.Write(file, JsonSerializer.Serialize(info, Json));   // (two looks at one repo can save at once)
         }
         catch (Exception e) { Log.Write(e, "Store save " + info.Repo); }
     }
@@ -399,8 +398,7 @@ internal static class Store
             if (!response.IsSuccessStatusCode) return null;
             var bytes = await response.Content.ReadAsByteArrayAsync();
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            await File.WriteAllBytesAsync(file + ".tmp", bytes);
-            File.Move(file + ".tmp", file, overwrite: true);
+            DeckUpdates.SafeFile.Write(file, bytes);
             return file;
         }
         catch (Exception e) { Log.Write(e, $"Picture {repo}/{path}"); return null; }

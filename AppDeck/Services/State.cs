@@ -43,12 +43,11 @@ internal static class State
     {
         try
         {
-            if (File.Exists(Paths.State)) return JsonSerializer.Deserialize<Saved>(File.ReadAllText(Paths.State), Json) ?? new();
+            if (File.Exists(Paths.State)) return DeckUpdates.SafeFile.Load(Paths.State, f => JsonSerializer.Deserialize<Saved>(File.ReadAllText(f), Json)) ?? new();
         }
         catch (Exception e)
         {
             Log.Write(e, "State load");
-            try { File.Copy(Paths.State, Paths.State + ".broken", overwrite: true); } catch { }
         }
         return new();
     }

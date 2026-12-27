@@ -3,10 +3,17 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
-## Next
+## 0.3.9 (27 Dec 2026)
 
 New:
 - Folders and "Show in folder" open in the program you use for folders, if that isn't File Explorer.
+- Three more Deck apps to install: BarDeck (a bar in place of the taskbar), FileDeck (a file manager) and SpecDeck (what's in this PC).
+
+Fixed:
+- An app that got a new icon with an update shows it, instead of the old one Windows remembers.
+- A settings or data file that another program holds open for a moment no longer makes AppDeck start empty, and a damaged one is kept as a copy.
+- When an update fails, the app that was closed for it is started again.
+- When an app's folder doesn't fit in the Recycle Bin, Windows asks before it is deleted for good.
 
 ## 0.3.8 (24 Dec 2026)
 
