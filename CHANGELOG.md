@@ -3,6 +3,18 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.11 (28 Dec 2026)
+
+New:
+- AppDeck finds apps that are somewhere else on the PC by itself, from running programs, shortcuts and Start with Windows.
+- **Locate…** next to Install, for an app you already have: pick one of the copies found, search all drives, or browse to its file.
+  **Change location…** in the ⋯ menu does the same for an app that AppDeck already shows.
+- An app on a drive that isn't connected says so, instead of offering to install it again.
+- Uninstalling an app that AppDeck found somewhere else removes only the app's own file, never the folder around it.
+
+Fixed:
+- The card of a phone app shows its icon also when the PC app isn't found (it was a blank page).
+
 ## 0.3.10 (28 Dec 2026)
 
 Fixed:
