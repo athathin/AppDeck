@@ -73,8 +73,23 @@ internal sealed record AppFacts(bool Exists, DateTime? Written, string? Version,
 /// <summary>The user's app suite: the Deck apps and their phone apps, plus any new *Deck app found in the Apps folder.</summary>
 internal static class Catalog
 {
-    private static readonly string ProjectsRoot = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Claude Work Backup", "Projects");
+    private static readonly string DesktopProjects = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Claude Work Backup", "Projects");
+    private static readonly string ProjectsRoot =
+        FindProjects(Environment.GetEnvironmentVariable("APPDECK_APPS"), Environment.ProcessPath, DesktopProjects) ?? DesktopProjects;
     private const string GameDeckExe = @"C:\Programs\GameDeck-win-x64.exe";
+
+    /// <summary>The folder with all the projects: the first one at or above <paramref name="places"/> that holds both Apps and DeckKit
+    /// (an Apps folder alone is on any PC). Null on a PC the apps aren't made on.</summary>
+    internal static string? FindProjects(params string?[] places)
+    {
+        foreach (var place in places)
+        {
+            if (!System.IO.Path.IsPathFullyQualified(place ?? "")) continue;
+            for (var dir = place; dir is not null; dir = System.IO.Path.GetDirectoryName(dir))
+                if (Directory.Exists(System.IO.Path.Combine(dir, "Apps")) && Directory.Exists(System.IO.Path.Combine(dir, "DeckKit"))) return dir;
+        }
+        return null;
+    }
 
     /// <summary>Where the apps are: the Projects\Apps folder on the PC they're made on, else %LocalAppData%\Programs\Deck apps
     /// (no admin needed). The install dialog can put an app somewhere else (remembered per app: AppState.InstallPath).</summary>
