@@ -101,7 +101,7 @@ internal sealed class MainWindow : Window
         Loaded += async (_, _) =>
         {
             await CheckAsync(force: true);
-            await Task.WhenAll(LoadTasksAsync(), CheckPhoneAsync(), RefreshStoreAsync());
+            await Task.WhenAll(LoadTasksAsync(), FindMissingAsync(), CheckPhoneAsync(), RefreshStoreAsync());
         };
         _timer.Start();
         _phoneTimer.Start();
@@ -162,7 +162,8 @@ internal sealed class MainWindow : Window
         refresh.Click += async (_, _) =>
         {
             _apps = Catalog.Load();
-            await Task.WhenAll(LoadTasksAsync(), CheckPhoneAsync(force: true), RefreshStoreAsync(force: true));
+            await CheckAsync(force: true);
+            await Task.WhenAll(LoadTasksAsync(), FindMissingAsync(), CheckPhoneAsync(force: true), RefreshStoreAsync(force: true));
         };
         tools.Children.Add(refresh);
         bar.Children.Add(tools);
@@ -225,6 +226,48 @@ internal sealed class MainWindow : Window
         await CheckAsync(force: true);
     }
 
+    /// <summary>Apps that aren't where they should be: looks where Windows knows of them (running, shortcuts, Start with Windows) and uses
+    /// the copy it finds. With more than one, the user picks (Locate…).</summary>
+    private async Task FindMissingAsync()
+    {
+        try
+        {
+            var missing = _apps.Where(a => a.Kind != Kind.Phone && !a.Discovered && !Busy(a) && Fact(a) is { Exists: false, DriveAway: false }).ToList();
+            if (missing.Count == 0) return;
+            var found = await Task.Run(() => Locator.Clues(missing));
+            var placed = false;
+            foreach (var a in missing)
+            {
+                // (looked at again: it may have been installed or located meanwhile)
+                if (Busy(a) || !found.TryGetValue(a.Id, out var copies) || copies.Count != 1 || File.Exists(Current(a).Path)) continue;
+                Catalog.Remember(a, copies[0].Path);
+                placed = true;
+            }
+            if (placed) await PlacesChangedAsync();
+        }
+        catch (Exception e) { Log.Write(e, "Finding apps"); }
+    }
+
+    /// <summary>What is remembered of where apps are changed: saved, and the apps read again.</summary>
+    private async Task PlacesChangedAsync()
+    {
+        State.Save();
+        _apps = Catalog.Load();
+        _facts = await Task.Run(() => Catalog.Look(_apps, _tasks));   // (now, also while a check of the old places still runs)
+        _signature = "";
+        await CheckAsync(force: true);
+        Rebuild();
+    }
+
+    /// <summary>"Locate…" / "Change location…": the user picks a copy found on this PC, or its file.</summary>
+    private async Task Locate(AppInfo a)
+    {
+        if (LocateWindow.Show(this, a, Fact(a).Exists) is not { } path) return;
+        Catalog.Remember(a, path);
+        if (Catalog.Written(path) is { } w) State.For(a.Id).SeenWrite = w;
+        await PlacesChangedAsync();
+    }
+
     /// <summary>The apps' GitHub releases and READMEs (at most every half hour unless forced); redraws when something changed.</summary>
     private async Task RefreshStoreAsync(bool force = false)
     {
@@ -256,7 +299,7 @@ internal sealed class MainWindow : Window
             var sig = string.Join(";", apps.Select(a =>
             {
                 var f = Fact(a);
-                return $"{a.Id}:{f.Exists}:{f.Written?.Ticks}:{f.IconWritten?.Ticks}:{f.StartsWithWindows}:{f.SourceVersion}:{f.SourceChanged?.Ticks}:{_running.ContainsKey(a.Path)}:{_closing.Contains(a.Id)}";
+                return $"{a.Id}:{f.Exists}:{f.DriveAway}:{f.Written?.Ticks}:{f.IconWritten?.Ticks}:{f.StartsWithWindows}:{f.SourceVersion}:{f.SourceChanged?.Ticks}:{_running.ContainsKey(a.Path)}:{_closing.Contains(a.Id)}";
             }));
             if (force || sig != _signature)
             {
@@ -533,7 +576,7 @@ internal sealed class MainWindow : Window
         body.MouseLeftButtonUp += (_, _) => ShowDetails(a);
         var head = new DockPanel();
         BitmapSource? icon = ShellIcon.Get(facts.IconFile, 96, facts.IconWritten);
-        if (!File.Exists(facts.IconFile)) icon = Store.Icon(a.Repo) ?? Store.Icon(a.Repo?.Replace("-Android", "")) ?? icon;
+        if (!File.Exists(facts.IconFile) || (phoneApp && facts.IconFile == a.Path)) icon = Store.Icon(a.Repo) ?? Store.Icon(a.Repo?.Replace("-Android", "")) ?? icon;
         UIElement picture = icon is not null
             ? new Image { Source = icon, Width = 52, Height = 52 }
             : new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(12), Background = R("Card"),
@@ -554,7 +597,8 @@ internal sealed class MainWindow : Window
         if (phoneApp) PhoneBadges(a, badges, facts);
         else
         {
-            if (!exists) badges.Children.Add(hasSource ? Badge("NOT INSTALLED", R("Muted")) : Badge("NOT FOUND", R("Danger")));
+            if (facts.DriveAway) badges.Children.Add(Badge($"DRIVE {Drive(a)} NOT CONNECTED", R("Warn")));
+            else if (!exists) badges.Children.Add(hasSource ? Badge("NOT INSTALLED", R("Muted")) : Badge("NOT FOUND", R("Danger")));
             if (closing) badges.Children.Add(Badge("CLOSING", R("Muted")));
             else if (running) badges.Children.Add(Badge("RUNNING", R("Good")));
             if (PcUpdate(a)) badges.Children.Add(Badge(UpdateText(facts), R("Warn")));
@@ -566,7 +610,8 @@ internal sealed class MainWindow : Window
         if (badges.Children.Count > 0) body.Children.Add(badges);
 
         var release = Latest(a);
-        var description = exists || hasSource || release is not null ? a.Description : $"Not found at {a.Path}";
+        var description = facts.DriveAway ? $"It's at {a.Path}. Connect that drive to use it, or locate another copy."
+            : exists || hasSource || release is not null ? a.Description : $"Not found at {a.Path}";
         body.Children.Add(new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 14, 0, 0), Foreground = exists ? R("Text") : R("Muted") });
         if (written is { } w)
         {
@@ -646,6 +691,8 @@ internal sealed class MainWindow : Window
         return buttons;
     }
 
+    private static string Drive(AppInfo a) => (Path.GetPathRoot(a.Path) ?? "").TrimEnd('\\');
+
     private static string UpdateText(AppFacts f) =>
         Catalog.Newer(f.SourceVersion, f.Version) ? $"UPDATE READY · v{f.SourceVersion}" : "UPDATE READY · NEWER CODE";
 
@@ -653,6 +700,17 @@ internal sealed class MainWindow : Window
     {
         if (!exists)
         {
+            // (its drive isn't connected: it is installed, so a second install isn't what the card offers)
+            var away = Fact(a).DriveAway;
+            if (!a.Discovered)
+            {
+                var locate = new Button { Content = "Locate…", IsEnabled = !busy, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(away ? 0 : 8, 0, 0, 0), ToolTip = "It's on this PC already: find it or point at its file" };
+                Named(locate, $"Locate {a.Name}");
+                locate.Click += async (_, _) => await Locate(a);
+                if (!away) DockPanel.SetDock(locate, Dock.Right);
+                buttons.Children.Add(locate);
+                if (away) return;
+            }
             var release = Latest(a);
             var can = (release is not null || hasSource || a.Repo is not null) && !busy;
             var install = Primary(release is not null ? $"Install {release.Version}" : "Install", can, $"Install {a.Name}");
@@ -839,6 +897,8 @@ internal sealed class MainWindow : Window
             Item(menu, "Open", facts.Exists && !busy, () => Open(a));
             Item(menu, "Launch options…", facts.Exists, () => LaunchOptions(a));
             Item(menu, "Show in folder", facts.Exists, () => DeckUpdates.FolderWindow.Show(a.Path));
+            if (!a.Discovered) Item(menu, facts.Exists ? "Change location…" : "Locate…", !busy, async () => await Locate(a));
+            if (facts.DriveAway) Item(menu, "Install another copy…", !busy && (releases.Count > 0 || a.Repo is not null), async () => await Install(a));
             ShortcutItem("desktop shortcut", Shortcuts.Desktop);
             ShortcutItem("Start menu shortcut", Shortcuts.StartMenu);
             Item(menu, "Reinstall", facts.Exists && !busy && (releases.Count > 0 || hasSource), async () => await Reinstall(a));
@@ -1004,15 +1064,14 @@ internal sealed class MainWindow : Window
         var data = a.DataDir is { } d && Directory.Exists(d) ? d : null;
         var (answer, ticked) = Ask.Show(this, $"Uninstall {a.Name}?",
             $"{Brand.Name} closes it, takes away its Start with Windows, right-click menus and shortcuts (saved as .reg files first), " +
-            $"and moves {Path.GetDirectoryName(a.Path)} to the Recycle Bin." +
+            $"and moves {(a.Located ? a.Path : Path.GetDirectoryName(a.Path))} to the Recycle Bin." +
             (a.Source is not null ? " Its project stays, so it can be installed again from here." : ""),
             ["Uninstall", "Cancel"], data is not null ? $"Also move its settings and data to the Recycle Bin ({data})" : null, danger: true);
         if (answer != "Uninstall") return;
         if (!MayStop(a, "the uninstall", out var mayEnd)) return;
         var job = await Start(a, "Uninstalling", j => Cleanup.Uninstall(j, ticked, mayEnd));
         if (job.Error is null) State.Current.Apps.Remove(a.Id);
-        State.Save();
-        Rebuild();
+        await PlacesChangedAsync();
     }
 
     private async Task PhoneJob(AppInfo a, bool build, bool install, Release? download = null)
@@ -1108,13 +1167,15 @@ internal sealed class MainWindow : Window
     {
         var root = InstallFolder.Show(this, a.Name, State.Current.InstallRoot ?? Catalog.AppsRoot, Catalog.AppsRoot);
         if (root is null) return;
-        var target = Catalog.InstallTarget(a, root);
+        var usual = Catalog.Usual(a);
+        var target = Catalog.InstallTarget(usual, root);
         var job = await Start(a, "Installing", j => Work.InstallRelease(j, release, target, mayEnd: false));
         if (job.Error is not null) return;
 
         State.Current.InstallRoot = string.Equals(root.TrimEnd('\\'), Catalog.AppsRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ? null : root;
         var s = State.For(a.Id);
-        s.InstallPath = string.Equals(target, a.Path, StringComparison.OrdinalIgnoreCase) ? null : target;
+        s.InstallPath = string.Equals(target, usual.Path, StringComparison.OrdinalIgnoreCase) ? null : target;
+        s.LocatedPath = null;
         if (Catalog.Written(target) is { } w) s.SeenWrite = w;
         State.Save();
         _apps = Catalog.Load();

@@ -13,6 +13,9 @@ internal sealed class AppState
     public DateTime? SeenWrite { get; set; }
     /// <summary>Installed somewhere else than its usual place (the install dialog's folder): the exe's full path.</summary>
     public string? InstallPath { get; set; }
+    /// <summary>Found, or pointed at by the user, somewhere AppDeck didn't put it (Locate…): the exe's full path. Apart from
+    /// InstallPath, because Uninstall removes the whole folder of that one.</summary>
+    public string? LocatedPath { get; set; }
     /// <summary>Shown first, before the others ("Pin to top").</summary>
     public bool Pinned { get; set; }
     /// <summary>Left out of the list ("Hide app"); the footer's "Hidden apps" brings it back.</summary>

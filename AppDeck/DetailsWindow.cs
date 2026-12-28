@@ -163,7 +163,7 @@ internal sealed class DetailsWindow : Window
         left.Children.Add(new TextBlock { Text = "APP DETAILS", FontFamily = Mono, FontSize = 12, Foreground = R("Muted"), Margin = new Thickness(0, 0, 0, 16) });
         var head = new DockPanel();
         BitmapSource? icon = ShellIcon.Get(facts.IconFile, 256, facts.IconWritten);
-        if (!File.Exists(facts.IconFile)) icon = Store.Icon(_app.Repo) ?? Store.Icon(_app.Repo?.Replace("-Android", "")) ?? icon;
+        if (!File.Exists(facts.IconFile) || (_app.Kind == Kind.Phone && facts.IconFile == _app.Path)) icon = Store.Icon(_app.Repo) ?? Store.Icon(_app.Repo?.Replace("-Android", "")) ?? icon;
         UIElement picture = icon is not null
             ? new Image { Source = icon, Width = 112, Height = 112 }
             : new Border
@@ -219,7 +219,8 @@ internal sealed class DetailsWindow : Window
     private string StatusLine(AppFacts facts, Release? latest)
     {
         var phone = _app.Kind == Kind.Phone;
-        var have = facts.Exists ? (phone ? $"APK {facts.Version ?? "here"}" : $"{facts.Version ?? "A version"} installed") : phone ? "No APK yet" : "Not installed";
+        var have = facts.Exists ? (phone ? $"APK {facts.Version ?? "here"}" : $"{facts.Version ?? "A version"} installed") : phone ? "No APK yet"
+            : facts.DriveAway ? $"On drive {Path.GetPathRoot(_app.Path)?.TrimEnd('\\')}, which isn't connected" : "Not installed";
         if (latest is null) return have + (_app.Repo is null ? "" : Store.Get(_app.Repo) is null ? " · GitHub not read yet" : " · no release on GitHub yet");
         var date = latest.Date is { } d ? " · " + d.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture) : "";
         if (facts.Exists && facts.Version == latest.Version) return $"{have} · up to date{date}";

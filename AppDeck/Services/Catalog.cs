@@ -54,7 +54,9 @@ internal sealed record AppInfo(
     string GradleTask = "assembleRelease",
     string ApkOut = @"app\build\outputs\apk\release\app-release.apk",
     /// <summary>Its GitHub repo (github.com/athathin/Repo): releases to install from, README for the details page.</summary>
-    string? Repo = null)
+    string? Repo = null,
+    /// <summary>It's somewhere AppDeck didn't put it (AppState.LocatedPath): the folder around it isn't its own.</summary>
+    bool Located = false)
 {
     /// <summary>The release file that is this app: "&lt;Repo&gt;-win-x64.exe" for a PC app, "&lt;Name&gt;.apk" for a phone app.</summary>
     public string? AssetName => Repo is null ? null : Kind == Kind.Phone ? System.IO.Path.GetFileName(Path) : $"{Repo}-win-x64.exe";
@@ -63,7 +65,7 @@ internal sealed record AppInfo(
 /// <summary>What AppDeck last read about an app: whether its exe is there, its build time and version, its icon, autostart,
 /// and what its project has (the version and when its code last changed), for "update ready".</summary>
 internal sealed record AppFacts(bool Exists, DateTime? Written, string? Version, string IconFile, DateTime? IconWritten, bool StartsWithWindows,
-    string? SourceVersion = null, DateTime? SourceChanged = null)
+    string? SourceVersion = null, DateTime? SourceChanged = null, bool DriveAway = false)
 {
     /// <summary>The project holds newer code than the installed build: a higher version, or code edited after the build.</summary>
     public bool UpdateReady => Exists && SourceVersion is not null &&
@@ -118,6 +120,34 @@ internal static class Catalog
                 string.Equals(InstallTarget(a, root), full, StringComparison.OrdinalIgnoreCase);
         }
         catch (ArgumentException) { return false; }
+    }
+
+    /// <summary>The app as it is before anything remembered moves it: its usual folder and file name.</summary>
+    internal static AppInfo Usual(AppInfo a) => Known.FirstOrDefault(k => k.Id == a.Id) ?? a;
+
+    /// <summary>Uses the app at this place from now on (saving and loading again is the caller's).</summary>
+    internal static void Remember(AppInfo a, string path)
+    {
+        var s = State.For(a.Id);
+        var usual = string.Equals(path, Usual(a).Path, StringComparison.OrdinalIgnoreCase);
+        if (usual) s.InstallPath = null;
+        s.LocatedPath = usual || string.Equals(path, s.InstallPath, StringComparison.OrdinalIgnoreCase) ? null : path;
+    }
+
+    /// <summary>The drive (or network share) it is on isn't connected.</summary>
+    internal static bool DriveAway(string path) => System.IO.Path.GetPathRoot(path) is { Length: > 0 } root && !Directory.Exists(root);
+
+    /// <summary>A remembered place still counts: that app is there, or its drive isn't connected right now.</summary>
+    private static bool StillThere(AppInfo a, string path) =>
+        System.IO.Path.IsPathFullyQualified(path) && (File.Exists(path) ? Locator.Is(a, path) : DriveAway(path));
+
+    /// <summary>Changes where an app is, and with it the icon its phone app shows.</summary>
+    private static void Move(List<AppInfo> all, int app, string path)
+    {
+        var old = all[app].Path;
+        for (var i = 0; i < all.Count; i++)
+            if (string.Equals(all[i].IconFrom, old, StringComparison.OrdinalIgnoreCase)) all[i] = all[i] with { IconFrom = path };
+        all[app] = all[app] with { Path = path };
     }
 
     private static string Apps(string rest) => System.IO.Path.Combine(AppsRoot, rest);
@@ -200,15 +230,20 @@ internal static class Catalog
     public static List<AppInfo> Load()
     {
         var all = Known.ToList();
-        // apps installed somewhere else than their usual place (picked in the install dialog)
         for (var i = 0; i < all.Count; i++)
-            if (State.Current.Apps.TryGetValue(all[i].Id, out var st) && st.InstallPath is { Length: > 0 } moved && moved != all[i].Path && IsInstallTarget(all[i], moved))
+        {
+            if (!State.Current.Apps.TryGetValue(all[i].Id, out var st)) continue;
+            // found or pointed at somewhere else (no builds there: they'd put their files into a folder that isn't the app's)
+            if (st.LocatedPath is { Length: > 0 } located && all[i].Kind != Kind.Phone && StillThere(all[i], located))
             {
-                var oldPath = all[i].Path;
-                for (var j = 0; j < all.Count; j++)
-                    if (string.Equals(all[j].IconFrom, oldPath, StringComparison.OrdinalIgnoreCase)) all[j] = all[j] with { IconFrom = moved };
-                all[i] = all[i] with { Path = moved };
+                Move(all, i, located);
+                all[i] = all[i] with { Located = true, Source = null };
             }
+            // installed somewhere else than its usual place (picked in the install dialog)
+            else if (st.InstallPath is { Length: > 0 } moved && moved != all[i].Path && IsInstallTarget(all[i], moved)) Move(all, i, moved);
+        }
+        // another copy of a located app isn't a second app
+        var locatedNames = Known.Where(k => all.Any(a => a.Located && a.Id == k.Id)).Select(k => System.IO.Path.GetFileName(k.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var paths = new HashSet<string>(all.Select(a => a.Path), StringComparer.OrdinalIgnoreCase);
         try
         {
@@ -221,16 +256,14 @@ internal static class Catalog
                 foreach (var file in Directory.EnumerateFiles(dir, phone ? "*Deck.apk" : "*Deck.exe"))
                 {
                     if (paths.Contains(file) || IsHelper(file) || NotInSuite.Contains(System.IO.Path.GetFileNameWithoutExtension(file))) continue;
+                    if (locatedNames.Contains(System.IO.Path.GetFileName(file))) continue;
                     // A known app whose exe moved (its old path is gone): follow it rather than show it twice.
-                    var moved = all.FindIndex(a => !a.Discovered && !File.Exists(a.Path) &&
+                    var moved = all.FindIndex(a => !a.Discovered && !a.Located && !File.Exists(a.Path) &&
                         System.IO.Path.GetFileName(a.Path).Equals(System.IO.Path.GetFileName(file), StringComparison.OrdinalIgnoreCase) &&
                         (a.Kind == Kind.Phone) == phone);
                     if (moved >= 0)
                     {
-                        var oldPath = all[moved].Path;
-                        for (var i = 0; i < all.Count; i++)
-                            if (string.Equals(all[i].IconFrom, oldPath, StringComparison.OrdinalIgnoreCase)) all[i] = all[i] with { IconFrom = file };
-                        all[moved] = all[moved] with { Path = file };
+                        Move(all, moved, file);
                         paths.Add(file);
                         continue;
                     }
@@ -319,7 +352,8 @@ internal static class Catalog
         var iconFile = a.IconFrom is { } other && File.Exists(other) ? other : a.Path;
         var (sourceVersion, sourceChanged) = a.SelfUpdating ? (null, null) : Sources.Read(a);
         return new AppFacts(exists, written, Version(a, written), iconFile, iconFile == a.Path ? written : Written(iconFile),
-            exists && a.Kind != Kind.Phone && Procs.StartsWithWindows(a, tasks, run), sourceVersion, sourceChanged);
+            exists && a.Kind != Kind.Phone && Procs.StartsWithWindows(a, tasks, run), sourceVersion, sourceChanged,
+            !exists && a.Located && DriveAway(a.Path));
     }
 
     /// <summary>Whether version a is higher than b ("0.3.0" &gt; "0.2.9"); false when either can't be read.</summary>

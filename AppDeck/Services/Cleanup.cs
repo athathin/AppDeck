@@ -24,7 +24,7 @@ internal static class Cleanup
     {
         var a = job.App;
         var exe = a.Path;
-        var folder = Path.GetDirectoryName(exe)!;
+        var remove = ToRemove(a, State.For(a.Id).InstallPath);   // (first: when it may not be removed, nothing is touched)
         await Work.Stop(job, mayEnd);
 
         var backup = Path.Combine(Paths.Data, "Uninstalled", $"{a.Name} {DateTime.Now:yyyy-MM-dd HHmmss}");
@@ -126,14 +126,9 @@ internal static class Cleanup
             }
         }
 
-        // its folder: only a folder of its own inside Apps (never Apps itself, Android or Share, never a folder outside)
-        job.Say("Moving its folder to the Recycle Bin…");
-        // (or the folder AppDeck made for it in the folder picked when installing it)
-        var chosen = State.For(a.Id).InstallPath is { } placed && string.Equals(placed, a.Path, StringComparison.OrdinalIgnoreCase)
-                     && Path.GetDirectoryName(Path.GetDirectoryName(placed)) is { } placedRoot && IsOwnFolder(folder, placedRoot);
-        if (!chosen && !IsOwnFolder(folder, Catalog.AppsRoot)) throw new WorkFailed($"{folder} isn't an app folder inside {Catalog.AppsRoot}: not removed.");
-        if (!Recycle(folder)) throw new WorkFailed($"Couldn't move {folder} to the Recycle Bin (is a file in it open?).");
-        notes.Add($"Folder {folder} (in the Recycle Bin)");
+        job.Say(a.Located ? "Moving it to the Recycle Bin…" : "Moving its folder to the Recycle Bin…");
+        if (!Recycle(remove)) throw new WorkFailed($"Couldn't move {remove} to the Recycle Bin (is {(a.Located ? "it" : "a file in it")} open?).");
+        notes.Add($"{(a.Located ? "Program" : "Folder")} {remove} (in the Recycle Bin)");
 
         if (deleteData && a.DataDir is { } data && Directory.Exists(data))
         {
@@ -146,7 +141,7 @@ internal static class Cleanup
         File.WriteAllText(Path.Combine(backup, "README.txt"),
             $"{a.Name} was uninstalled by {Brand.Name} on {DateTime.Now:yyyy-MM-dd HH:mm}.{Environment.NewLine}{Environment.NewLine}" +
             "Removed:" + Environment.NewLine + string.Join(Environment.NewLine, notes.Select(n => "- " + n)) + Environment.NewLine + Environment.NewLine +
-            "To put it back: restore the folder from the Recycle Bin (or install it again from AppDeck) and double-click the .reg files here." +
+            $"To put it back: restore the {(a.Located ? "program" : "folder")} from the Recycle Bin (or install it again from AppDeck) and double-click the .reg files here." +
             Environment.NewLine);
         foreach (var n in notes) job.Line("- " + n);
         job.Line("Backup: " + backup);
@@ -159,6 +154,19 @@ internal static class Cleanup
         try { if (Tools.Run(a.Path, args.Split(' '), TimeSpan.FromSeconds(30)).Code == 0) return $"What {a.Name} had set in other programs (undone by itself)"; }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { }
         return $"What {a.Name} had set in other programs could NOT be undone.";
+    }
+
+    /// <summary>What goes to the Recycle Bin: its folder, when that is one of its own inside Apps (never Apps itself, Android or Share) or
+    /// the one AppDeck made for it in the folder picked when installing it. Of a located app only its exe: the folder around it can
+    /// hold anything (GameDeck in the root of a drive).</summary>
+    internal static string ToRemove(AppInfo a, string? installPath)
+    {
+        if (a.Located) return a.Path;
+        var folder = Path.GetDirectoryName(a.Path)!;
+        var chosen = string.Equals(installPath, a.Path, StringComparison.OrdinalIgnoreCase)
+                     && Path.GetDirectoryName(folder) is { } placedRoot && IsOwnFolder(folder, placedRoot);
+        return chosen || IsOwnFolder(folder, Catalog.AppsRoot) ? folder
+            : throw new WorkFailed($"{folder} isn't an app folder inside {Catalog.AppsRoot}: not removed.");
     }
 
     /// <summary>A folder directly inside the given root, not one of the shared ones.</summary>
