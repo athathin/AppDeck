@@ -3,6 +3,11 @@
 What changed in each version of AppDeck. The newest version is always on the
 [releases page](https://github.com/athathin/AppDeck/releases/latest), and AppDeck installs it by itself (Settings › System).
 
+## 0.3.10 (28 Dec 2026)
+
+Fixed:
+- On a PC where the Deck apps are built from their code, AppDeck finds them wherever that folder is, also after it was moved.
+
 ## 0.3.9 (27 Dec 2026)
 
 New:
